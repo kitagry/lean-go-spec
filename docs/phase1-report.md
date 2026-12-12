@@ -333,3 +333,4 @@ dsl.md の見積もりは 18.5〜29.5 人日 (人間 1 人 + LLM 支援)。LLM �
 - **l の Go 側 (合成モデルとの比較)** は、メッセージの id があるので、Go の故障を `deliver call dir` などに訳すのは compose より簡単になるはず。お金を壊さない振る舞いのずれ (状態の名前の違いなど) を見たくなったら足す
 - **HTTP の層**: Go の struct は、キーが無い JSON をゼロ値で読む (M1 の制約)。HTTP の境界を生成するなら、キーを必須にする decode が要る
 - 手書きの見本 (`lean/Reservation*` / `lean/Compose*` / `go/reservation` / `go/compose`) は、diff の見本の役目を終えた。消すかどうかは人間の判断 (Q3 で「Phase 1 の最後に決める」とした)
+  - → Phase 2 の最初に消した (人間の判断)。見本は tag `samples-handwritten` (41445c4) にある

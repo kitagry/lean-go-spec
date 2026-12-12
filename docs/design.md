@@ -186,8 +186,25 @@ compose は「2 サービス・同じプロセス・同期・interface で呼ぶ
 - 決定 (2026-12-12): 同期と非同期の両方を想定するが、最初は同期 (gRPC/HTTP) だけ。非同期は DSL の決まりで拡張の余地を残す (チャネルの性質を後から宣言できる形にしておく)
 - 決定 (2026-12-12): 1 チーム・1 repo を想定。外向きのモデルの切り出しと Lean パッケージでの配布は今回は入れない
 
+## Phase 1 の結果 (2026-12-12、詳細は repo の docs/phase1-report.md、phase1 ブランチ 41445c4)
+- 範囲 A+ を全部作った: ライブラリ `LeanGoSpec` (Ref / Table / Service / System / Calls)、`deriving Api`、codegen (`lake exe lean-go-spec gen`)、`derive_hunt_gens` + `#hunt`、参照モデル CLI (`LeanGoSpec.serve`)、Go の固定ライブラリ `lgs` (プロセス管理・故障の層)。Lean 約 2100 行 + Go 約 420 行
+- **Phase 0・compose の検出率を、生成したコードで全部同じかそれ以上に再現した**
+  - Phase 0 の Go のバグ 4 種: 20/20 / Phase 0 の仕様の穴: 手書きの生成器と同等 / compose の決済のバグ 2 種: 20/20
+  - compose の分散の穴 (a)(b)(c): 100 件の検出率は手書きより上 (送信中のメッセージを状態から選ぶため)。縮めた反例は全列挙の最短と同じ長さ
+  - compose の予約のバグ 4 種: 相手の Lean モデルのアダプタ + 故障の層 + 全体の不変条件 (Lean で評価) で 1000 ケース 20/20
+- 利用者が書くもの: 仕様 (例 1 約 150 行) / 参照モデル CLI 2 行 / 穴探し 2 行 / Go は実装と `newTestHandler` の 1 行 + `go:generate` 1 行。手書きのテストは 247 行 → 生成 80 行、compose の 385 行 → 96 行
+- 設計からの変更: `calls` を `Service` のフィールドでなく別の値 `Calls` に / 仕様のハッシュは `.olean` から
+- 所要時間: LLM で約 1 時間 20 分 (見積もり 18.5〜29.5 人日)。Lean のメタプログラミングも、ビルドエラーを 2〜4 回直す程度で済んだ
+- **残した制約は約 30 件** (phase1-report.md の各節目)。主なもの:
+  - Go の struct は欠けたキー・null をゼロ値で読む → HTTP の境界を生成するときに必須キーの decode が要る
+  - `List (Ref α)` / `Option (Ref α)` / 組の引数、structure の中の `Ref`、呼び先の config、呼び先 2 つ以上は未対応
+  - view や list の中の id を参照として覚えない (create が view を返す仕様だと confirm などに存在しない id しか渡らない、警告も出ない)
+  - 名前の Go 化 (`'` や `getId`/`getID` の衝突)、`caller.step` と `calls.send` の食い違い、`System.sources` と `observe` の食い違いを検出しない
+  - 「呼ぶ側の step = dropSends send」を書き間違えうる → `Service` と `Calls` を 1 つの宣言から作る形にしたい
+- Phase 2 に向けて: 生成器の穴は 2 つ目の題材で見つかる (M5 で 3 件)。在庫の引当などでは List/Option の引数・Ref を含む引数・config のある呼び先・呼び先 2 つが出そう
+
 ## 次の判断 (人間)
-- 決定: Phase 1 は A+ (単体 + 合成の最初の版)。最初に docs/dsl.md を人間が確認する
+- 決定: Phase 1 は A+ (単体 + 合成の最初の版) → 完了。次は ACTIONS 15〜18
 
 ## サーベイ (v1 から引き継ぎ)
 2026-12-12 時点。subagent の調べ。URL は未検証のものを含む (特に 2026 年の arXiv)。

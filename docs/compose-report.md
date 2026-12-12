@@ -21,6 +21,8 @@
 
 Phase 0 の `lean/Reservation*`・`go/reservation` はそのまま残した (合成の予約モデルは別に書いた。理由は下の「合成の書き方」)。
 
+> 注 (Phase 2): この表のファイル (手書きの見本) は phase2 ブランチで消した。見本は tag `samples-handwritten` (41445c4) にある。
+
 ## Lean
 
 ### 決済モデル (`Payment.lean`)

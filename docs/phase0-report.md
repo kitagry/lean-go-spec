@@ -24,6 +24,8 @@ docs/design.md の「最小実験の計画 > Phase 0」の結果。2026-12-12 �
 
 `Reservation` ライブラリ (参照モデル) は Plausible にも穴あり版にも依存しない。Plausible の instance と穴あり版は `HoleHunt` 側に置いた。
 
+> 注 (Phase 2): この表のファイル (手書きの見本) は phase2 ブランチで消した。見本は tag `samples-handwritten` (41445c4) にある。
+
 ## 手順 1: 仕様
 
 操作は `create(seats)` / `confirm(id)` / `cancel(id)` / `refund(id)` / `get(id)`。エラーは `invalidInput | notFound | soldOut | invalidTransition`。エラーのときは状態を変えない。
