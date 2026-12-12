@@ -31,9 +31,9 @@ def pickMsg (w : World sys) (mk : Nat → Dir → Event sys) : Gen (Option (Even
     return some (mk m.call m.dir)
   else return none
 
-def genEvent (sys : System) (op : HuntGen sys.caller.Op) (mix : Mix) (w : World sys) :
+def genEvent (sys : System) (op : HuntGen sys.caller.Op) (mix : Mix) (rows : Rows) (w : World sys) :
     Gen (Event sys) := do
-  let user := do return Event.user (← op.gen)
+  let user := do return Event.user (← op.genWith rows)
   let total := mix.user + mix.deliver + mix.drop + mix.dup + mix.timeout + mix.restart
   let k ← genNatUpTo (total - 1)
   let orUser (e : Gen (Option (Event sys))) : Gen (Event sys) := do
@@ -52,13 +52,13 @@ def genEvent (sys : System) (op : HuntGen sys.caller.Op) (mix : Mix) (w : World 
 
 /-- As long as `Gen.listOf` would make it, but each event drawn against the
 world the earlier ones led to. -/
-def genEvents (sys : System) (op : HuntGen sys.caller.Op) (mix : Mix)
+def genEvents (sys : System) (op : HuntGen sys.caller.Op) (mix : Mix) (rows : Rows)
     (c : sys.Config) : Gen (List (Event sys)) := do
   let n ← genNatUpTo (← Gen.getSize)
   let mut w := sys.init c
   let mut evs := #[]
   for _ in [0:n] do
-    let e ← genEvent sys op mix w
+    let e ← genEvent sys op mix rows w
     w := System.step w e
     evs := evs.push e
   return evs.toList
@@ -81,7 +81,7 @@ come from `send`. -/
 def systemGens (sys : System) (op : HuntGen sys.caller.Op) (config : HuntGen sys.Config)
     (mix : Mix := {}) : sys.toService.Gens :=
   { config := config
-    op := ⟨return .user (← op.gen), eventMapRefs op⟩
+    op := ⟨fun rows => return .user (← op.genWith rows), eventMapRefs op⟩
     ops := genEvents sys op mix
     mapCalls := eventMapCalls
     callRange := 12 }

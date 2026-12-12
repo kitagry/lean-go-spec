@@ -28,9 +28,84 @@ def placed (h : Store.Holes) : List (Event (Store.system h)) :=
       o.holds.length == 1 && o.ledger.length == 1
   | .error _ => false
 
--- A source that names a callee that does not exist breaks the pseudo-invariant "sources".
-def badSys : System := { sys with sources := [("orders", .callee "nope" "list")] }
-#guard ((badSys.toService.init ((), ([], ((), ())))).obs.isOk) == false
+-- A source that names a callee or an operation that does not exist is an error
+-- when the system is declared.
+/--
+error: could not synthesize default value for field 'observe' of 'LeanGoSpec.System' using tactics
+---
+error: derive_observer: no callee named nope
+-/
+#guard_msgs in
+example : System where
+  name := "bad"
+  caller := Order.service
+  callees := .cons Inventory.service (.cons Payment.service .nil)
+  Obs := Store.Obs
+  sources := [("orders", .callee "nope" "list"), ("items", .callee "inventory" "items"),
+              ("holds", .callee "inventory" "holds"), ("ledger", .callee "payment" "ledger")]
+
+/--
+error: could not synthesize default value for field 'observe' of 'LeanGoSpec.System' using tactics
+---
+error: derive_observer: Examples.Order.Op has no operation lst
+-/
+#guard_msgs in
+example : System where
+  name := "bad"
+  caller := Order.service
+  callees := .cons Inventory.service (.cons Payment.service .nil)
+  Obs := Store.Obs
+  sources := [("orders", .caller "lst"), ("items", .callee "inventory" "items"),
+              ("holds", .callee "inventory" "holds"), ("ledger", .callee "payment" "ledger")]
+
+/-- `callerEach`: the caller's `get` on every row of its table, as the Go test reads it. -/
+def eachSys : System where
+  name := "each"
+  caller := Order.service
+  callees := .cons Inventory.service (.cons Payment.service .nil)
+  Obs := Store.Obs
+  sources := [("orders", .callerEach "get"), ("items", .callee "inventory" "items"),
+              ("holds", .callee "inventory" "holds"), ("ledger", .callee "payment" "ledger")]
+
+def eachObs (n : Nat) : Except String Store.Obs :=
+  let s := eachSys.toService
+  let w := (List.replicate n (Event.user (.place [] amount3) : Event eachSys)).foldl
+    (fun w e => match s.step w e with | .ok (w, _) => w | .error _ => w) (s.init ((), ([], ((), ()))))
+  w.obs
+
+#guard match eachObs 3 with
+  | .ok o => o.orders.map (·.id.idx) == [0, 1, 2]
+  | .error _ => false
+#guard match eachObs 0 with
+  | .ok o => o.orders.isEmpty
+  | .error _ => false
+
+-- A `Ref` into a table the caller does not have reads nothing in Lean but the
+-- seen ids in Go, so it is an error rather than an empty list.
+#guard match Order.service.toService.readEach (Order.service.init ()) "nope" (fun i => .get ⟨i⟩)
+    _ (fun _ r => r) with
+  | .ok _ => false
+  | .error _ => true
+
+-- Two sources for one field: the Go test would fill it twice.
+/--
+error: could not synthesize default value for field 'observe' of 'LeanGoSpec.System' using tactics
+---
+error: derive_observer: more than one source for the field orders of Obs
+-/
+#guard_msgs in
+example : System where
+  name := "bad"
+  caller := Order.service
+  callees := .cons Inventory.service (.cons Payment.service .nil)
+  Obs := Store.Obs
+  sources := [("orders", .caller "list"), ("orders", .callerEach "get"),
+              ("items", .callee "inventory" "items"),
+              ("holds", .callee "inventory" "holds"), ("ledger", .callee "payment" "ledger")]
+
+-- Changing only `sources` would keep the old observer, so it does not type-check.
+#guard_msgs (drop info) in
+#check_failure ({ sys with sources := [("orders", .callee "nope" "list")] } : System)
 
 derive_hunt_gens Examples.Order.service
 derive_hunt_gens Examples.Inventory.service

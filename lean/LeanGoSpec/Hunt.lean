@@ -31,14 +31,39 @@ open Plausible Lean
 def refRange : Nat := 3
 def smallNat : Nat := 3
 
+/-- How many rows each table has before the first operation (the rows a config
+creates), by the row type's name: `Service.tables` of the initial state. -/
+abbrev Rows := List (String × Nat)
+
 class HuntGen (α : Type) where
-  gen : Gen α
+  /-- Draws a value; a `Ref` inside is drawn knowing the rows of `Rows`. -/
+  genWith : Rows → Gen α
   /-- Rewrites every `Ref` inside a value; shrinking renumbers with it. -/
   mapRefs : (Nat → Nat) → α → α := fun _ a => a
+
+/-- Draws a value without knowing any rows (a config, which makes them). -/
+def HuntGen.gen (g : HuntGen α) : Gen α := g.genWith []
 
 def genNatUpTo (hi : Nat) : Gen Nat := return (← Gen.choose Nat 0 hi (Nat.zero_le _)).val
 
 def genRef : Gen (Ref α) := return ⟨← genNatUpTo refRange⟩
+
+/-- A `Ref` into `table`. A table the config filled with `n` rows: seven times
+in eight one of them, else from `0..n + refRange` (rows the operations create,
+and ids that do not exist), close to the Go tests, which draw from the rows
+they have seen and one id past them. Phase 2 drew `0..refRange` whatever the
+config made, so most order lines named an item that did not exist and few
+orders got far enough for the deep holes (with one in two, H2 was found in
+41 of 50 seeds at 1000 cases; one in four, 47; seven in eight, 50). A table that
+starts empty is drawn as before (`genRef`), so the specs without such a config
+draw exactly what they drew in phase 1. -/
+def genRefIn (rows : Rows) (table : String) : Gen (Ref α) := do
+  match rows.lookup table with
+  | some n =>
+    if n == 0 then genRef
+    else if (← genNatUpTo 7) != 0 then return ⟨← genNatUpTo (n - 1)⟩
+    else return ⟨← genNatUpTo (n + refRange)⟩
+  | none => genRef
 
 /-- `0..small`, and one time in ten `bound` or `bound + 1`: see `Gen.edgeBound`. -/
 def genNatNear (small bound : Nat) : Gen Nat := do
@@ -58,22 +83,22 @@ def genElement (xs : Array α) (h : 0 < xs.size) : Gen α := do
   let i ← Gen.choose Nat 0 (xs.size - 1) (Nat.zero_le _)
   return xs[i.val]'(by have := i.property.2; omega)
 
-instance : HuntGen Nat := ⟨genNatUpTo smallNat, fun _ n => n⟩
-instance : HuntGen Int := ⟨return Int.ofNat (← genNatUpTo (2 * smallNat)) - smallNat, fun _ n => n⟩
-instance : HuntGen Bool := ⟨return (← genNatUpTo 1) == 1, fun _ b => b⟩
-instance : HuntGen String := ⟨genElement #["", "a", "あ"] (by decide), fun _ s => s⟩
-instance : HuntGen Unit := ⟨return (), fun _ u => u⟩
+instance : HuntGen Nat := ⟨fun _ => genNatUpTo smallNat, fun _ n => n⟩
+instance : HuntGen Int := ⟨fun _ => return Int.ofNat (← genNatUpTo (2 * smallNat)) - smallNat, fun _ n => n⟩
+instance : HuntGen Bool := ⟨fun _ => return (← genNatUpTo 1) == 1, fun _ b => b⟩
+instance : HuntGen String := ⟨fun _ => genElement #["", "a", "あ"] (by decide), fun _ s => s⟩
+instance : HuntGen Unit := ⟨fun _ => return (), fun _ u => u⟩
 
 instance [HuntGen α] : HuntGen (List α) where
-  gen := do (List.range (← genNatUpTo 2)).mapM fun _ => HuntGen.gen
+  genWith rows := do (List.range (← genNatUpTo 2)).mapM fun _ => HuntGen.genWith rows
   mapRefs f xs := xs.map (HuntGen.mapRefs f)
 
 instance [HuntGen α] [HuntGen β] : HuntGen (α × β) where
-  gen := return (← HuntGen.gen, ← HuntGen.gen)
+  genWith rows := return (← HuntGen.genWith rows, ← HuntGen.genWith rows)
   mapRefs f p := (HuntGen.mapRefs f p.1, HuntGen.mapRefs f p.2)
 
 instance [HuntGen α] : HuntGen (Option α) where
-  gen := do if (← genNatUpTo 1) == 0 then return none else some <$> HuntGen.gen
+  genWith rows := do if (← genNatUpTo 1) == 0 then return none else some <$> HuntGen.genWith rows
   mapRefs f o := o.map (HuntGen.mapRefs f)
 
 /-! ## Scenarios -/
@@ -88,9 +113,10 @@ builds them. Indexed by the types, not the service, so a variant of a spec
 structure Gens (Config Op : Type) where
   config : HuntGen Config
   op : HuntGen Op
-  /-- Draws the whole list of operations. A `System` replaces it, because its
-  operations can only be chosen well knowing the state (the messages in flight). -/
-  ops : Config → Gen (List Op) := fun _ => Gen.listOf op.gen
+  /-- Draws the whole list of operations, knowing the rows the config made. A
+  `System` replaces it, because its operations can only be chosen well knowing
+  the state (the messages in flight). -/
+  ops : Rows → Config → Gen (List Op) := fun rows _ => Gen.listOf (op.genWith rows)
   /-- Renumbers a second kind of id that dropping an operation shifts (the call
   ids of a `System`), separately from the `Ref`s. -/
   mapCalls : (Nat → Nat) → Op → Op := fun _ o => o
@@ -102,7 +128,7 @@ abbrev _root_.LeanGoSpec.Service.Gens (svc : Service) := Hunt.Gens svc.Config sv
 
 def genScenario {svc : Service} (g : svc.Gens) : Gen (Scenario svc) := do
   let c ← g.config.gen
-  return ⟨c, ← g.ops c⟩
+  return ⟨c, ← g.ops (svc.tables (svc.init c)) c⟩
 
 structure Violation where
   inv : String
@@ -213,12 +239,16 @@ open Elab Command Term Meta Gen
 
 /-- The `Gen` term for a field of type `ty`; `hi` is how far an entity's `Nat`
 field is drawn. Any other `Nat` comes from `HuntGen Nat` (`0..smallNat`). -/
-def fieldGen (ty : Expr) (hi : Option Nat) (edge : Option Nat := none) : TermElabM Term := do
+def fieldGen (rows : Ident) (ty : Expr) (hi : Option Nat) (edge : Option Nat := none) :
+    TermElabM Term := do
   match ty.getAppFnArgs, hi, edge with
-  | (``Ref, #[_]), _, _ => `(LeanGoSpec.Hunt.genRef)
+  | (``Ref, #[row]), _, _ =>
+    match row.getAppFn.constName? with
+    | some n => `(LeanGoSpec.Hunt.genRefIn $rows $(quote n.toString))
+    | none => `(LeanGoSpec.Hunt.genRef)
   | (``Nat, #[]), some hi, some b => `(LeanGoSpec.Hunt.genNatNear $(quote hi) $(quote b))
   | (``Nat, #[]), some hi, none => `(LeanGoSpec.Hunt.genNatUpTo $(quote hi))
-  | _, _, _ => `(LeanGoSpec.Hunt.HuntGen.gen)
+  | _, _, _ => `(LeanGoSpec.Hunt.HuntGen.genWith $rows)
 
 def fieldMap (f : Ident) (ty : Expr) (x : Term) : TermElabM Term := do
   match ty.getAppFnArgs with
@@ -230,6 +260,7 @@ def mkHuntGenInstance (n : Name) : TermElabM Command := do
   let tyId := mkIdent n
   let f := mkIdent `f
   let x := mkIdent `x
+  let rows := mkIdent `rows
   if isStructure env n then
     let ctor := getStructureCtor env n
     let (data, rules) ← forallTelescopeReducing ctor.type fun xs _ => do
@@ -246,19 +277,19 @@ def mkHuntGenInstance (n : Name) : TermElabM Command := do
     let vars : Array Ident := data.map fun (fld, _) => mkIdent (Name.mkSimple s!"f_{fld}")
     let gens ← data.mapM fun (fld, ty) => do
       if isEntity then
-        fieldGen ty (some (LeanGoSpec.Gen.drawBound fld rules)) (LeanGoSpec.Gen.edgeBound fld rules)
-      else fieldGen ty none
+        fieldGen rows ty (some (LeanGoSpec.Gen.drawBound fld rules)) (LeanGoSpec.Gen.edgeBound fld rules)
+      else fieldGen rows ty none
     if isEntity then
       let validate := mkIdent (n ++ `validate)
       `(instance : LeanGoSpec.Hunt.HuntGen $tyId where
-          gen := LeanGoSpec.Hunt.genValid do
+          genWith := fun $rows => LeanGoSpec.Hunt.genValid do
             $[let $vars:ident ← $gens:term]*
             return $validate $vars*)
     else
       let maps ← data.mapM fun (fld, ty) => do fieldMap f ty (← `($x.$(mkIdent fld)))
       let fields := data.map fun (fld, _) => mkIdent fld
       `(instance : LeanGoSpec.Hunt.HuntGen $tyId where
-          gen := do
+          genWith := fun $rows => do
             $[let $vars:ident ← $gens:term]*
             return { $[$fields:ident := $vars],* }
           mapRefs := fun $f $x => { $[$fields:ident := $maps],* })
@@ -270,7 +301,7 @@ def mkHuntGenInstance (n : Name) : TermElabM Command := do
         let args ← xs.mapM fun x => do
           let d ← x.fvarId!.getDecl
           return ((mkIdent (Name.mkSimple s!"a_{d.userName}") : Ident), d.type)
-        let gens ← args.mapM fun (_, ty) => fieldGen ty none
+        let gens ← args.mapM fun (_, ty) => fieldGen rows ty none
         let vars : Array Ident := args.map (·.1)
         let gen ← `(do
           $[let $vars:ident ← $gens:term]*
@@ -282,7 +313,7 @@ def mkHuntGenInstance (n : Name) : TermElabM Command := do
     let gens := alts.map (·.1)
     let mapAlts := alts.map (·.2)
     `(instance : LeanGoSpec.Hunt.HuntGen $tyId where
-        gen := do
+        genWith := fun $rows => do
           let gs : Array (Plausible.Gen $tyId) := #[$[$gens],*]
           let i ← LeanGoSpec.Hunt.genNatUpTo (gs.size - 1)
           gs[i]!

@@ -18,11 +18,11 @@ derive_hunt_gens Examples.Payment.service
 def gens (h : Store.Holes) : (Store.system h).toService.Gens := system_gens% (Store.system h)
 
 /-- Events drawn without looking at the network, with the same weights. -/
-def naiveEvent (sys : System) (op : HuntGen sys.caller.Op) : Gen (Event sys) := do
+def naiveEvent (sys : System) (op : HuntGen sys.caller.Op) (rows : Rows) : Gen (Event sys) := do
   let call ← genNatUpTo 5
   let dir := if (← genNatUpTo 1) == 0 then Dir.req else Dir.resp
   let k ← genNatUpTo 11
-  if k < 4 then return .user (← op.gen)
+  if k < 4 then return .user (← op.genWith rows)
   else if k < 8 then return .deliver call dir
   else if k < 9 then return .drop call dir
   else if k < 10 then return .dup call dir
@@ -31,7 +31,8 @@ def naiveEvent (sys : System) (op : HuntGen sys.caller.Op) : Gen (Event sys) := 
 
 def naive (h : Store.Holes) : (Store.system h).toService.Gens :=
   let g := gens h
-  { g with ops := fun _ => Gen.listOf (naiveEvent (Store.system h) (inferInstanceAs (HuntGen Order.Op))) }
+  { g with ops := fun rows _ =>
+      Gen.listOf (naiveEvent (Store.system h) (inferInstanceAs (HuntGen Order.Op)) rows) }
 
 def rows : List (String × Store.Holes × String) := [
   ("H1", { h1 := true }, "K1 settledIsConsistent"),

@@ -141,17 +141,6 @@ def CallingService.toService (c : CallingService) : Service :=
     Error := c.Error, init := c.init, step := dropSends c.send, invariants := c.invariants,
     tables := c.tables, respApi := c.respApi }
 
-/-- Run the read operation `op` (in its JSON form) on `s`: its answer in JSON,
-or why it could not. -/
-def Service.query (s : Service) (st : s.State) (op : Json) : Except String Json :=
-  let _ := s.opApi
-  let _ := s.errorApi
-  match (Api.dec op : Except DecodeError s.Op) with
-  | .error e => .error s!"{s.name}: {repr e}"
-  | .ok o => match s.step st o with
-    | .ok (_, r) => .ok (@Api.enc _ (s.respApi o) r)
-    | .error e => .error s!"{s.name} {op.compress}: {(Api.enc e).compress}"
-
 /-- The services a caller calls, matching its `callees` by API. -/
 inductive Callees : List Sig → Type 1 where
   | nil : Callees []
@@ -189,19 +178,17 @@ def step : (cs : Callees gs) → cs.States → (o : Out gs) → Except o.Error (
     let st : s.State × rest.States := st
     (rest.step st.2 o).map fun (b, r) => (((st.1, b) : s.State × rest.States), r)
 
+def tables : (cs : Callees gs) → cs.States → List (String × Nat)
+  | .nil, _ => []
+  | .cons s rest, st =>
+    let st : s.State × rest.States := st
+    s.tables st.1 ++ rest.tables st.2
+
 def invariants : (cs : Callees gs) → List (Inv cs.States)
   | .nil => []
   | .cons s rest =>
     s.invariants.map (fun i => ⟨i.name, fun (st : s.State × rest.States) => i.holds st.1⟩) ++
     rest.invariants.map (fun i => ⟨i.name, fun (st : s.State × rest.States) => i.holds st.2⟩)
-
-/-- Run the read operation `op` (in its JSON form) on the callee named `name`:
-its answer in JSON, or why it could not. -/
-def query : (cs : Callees gs) → cs.States → String → Json → Except String Json
-  | .nil, _, name, _ => .error s!"no callee {name}"
-  | .cons s rest, st, name, op =>
-    let st : s.State × rest.States := st
-    if s.name == name then s.query st.1 op else rest.query st.2 name op
 
 end Callees
 
@@ -216,10 +203,159 @@ inductive Source where
   /-- The caller's operation `op`, which takes no argument. -/
   | caller (op : String)
   /-- The caller's operation `op`, which takes one `Ref` named `arg`, on every
-  row: the answers as a list. -/
+  row of the table it points at: the answers as a list. A row it rejects is an
+  error, as in the Go test. -/
   | callerEach (op : String) (arg : String := "id")
   /-- The operation `op` of the callee named `callee`, which takes no argument. -/
   | callee (callee : String) (op : String)
+
+/-- Run the read operation `op` on `s`: its answer, or the error it gave. -/
+def Service.read (s : Service) (st : s.State) (op : s.Op) : Except String (s.Resp op) :=
+  let _ := s.opApi
+  let _ := s.errorApi
+  match s.step st op with
+  | .ok (_, r) => .ok r
+  | .error e => .error s!"{s.name} {(Api.enc op).compress}: {(Api.enc e).compress}"
+
+/-- Run `mk i` on every row `i` of `table` (`Service.tables` says how many there
+are), as `Source.callerEach` does. A table `s` does not have is an error, not
+an empty list: the Go test would still read the ids it has seen. -/
+def Service.readEach (s : Service) (st : s.State) (table : String) (mk : Nat → s.Op) (β : Type)
+    (cast : (i : Nat) → s.Resp (mk i) → β) : Except String (List β) :=
+  match (s.tables st).lookup table with
+  | none => .error s!"{s.name} has no table {table}"
+  | some n => (List.range n).mapM fun i => (s.read st (mk i)).map (cast i)
+
+/-- How the hole hunt reads `Obs` from the states: a function `derive_observer`
+makes from the sources. A structure, not a plain function type, so that the
+type depends on `sources`: `{ sys with sources := ... }` would otherwise keep
+the old observer silently; as a structure it is a type error. -/
+structure Observer (c : CallingService) (cs : Callees c.callees) (Obs : Type)
+    (_sources : List (String × Source)) where
+  run : c.State → cs.States → Except String Obs
+
+section Observer
+
+open Lean Meta Elab Tactic
+
+private def obsStr (e : Expr) : MetaM String := do
+  match ← whnfD e with
+  | .lit (.strVal s) => return s
+  | e => throwError "derive_observer: expected a string literal, got {e}"
+
+private partial def obsList (e : Expr) : MetaM (List Expr) := do
+  match (← whnfD e).getAppFnArgs with
+  | (``List.cons, #[_, x, xs]) => return x :: (← obsList xs)
+  | (``List.nil, _) => return []
+  | _ => throwError "derive_observer: not a list literal: {e}"
+
+/-- Each callee of a `Callees` value, with the list of the ones after it. -/
+private partial def obsCallees (e : Expr) : MetaM (List (Expr × Expr)) := do
+  match (← whnfD e).getAppFnArgs with
+  | (``Callees.cons, #[s, _, rest]) => return (s, rest) :: (← obsCallees rest)
+  | (``Callees.nil, _) => return []
+  | _ => throwError "derive_observer: not a list of callees: {e}"
+
+/-- The operation `op` of the service `svc`, and the types of its arguments. -/
+private def obsCtor (svc : Expr) (op : String) : MetaM (Name × Array (Name × Expr)) := do
+  let opTy ← whnfD (mkApp (mkConst ``Service.Op) svc)
+  let .const opName _ := opTy.getAppFn
+    | throwError "derive_observer: the operations of {svc} are not an inductive"
+  let some (.ctorInfo c) := (← getEnv).find? (opName ++ Name.mkSimple op)
+    | throwError "derive_observer: {opName} has no operation {op}"
+  let args ← forallTelescopeReducing c.type fun xs _ =>
+    xs.mapM fun x => do return ((← x.fvarId!.getDecl).userName, ← inferType x)
+  return (c.name, args)
+
+/-- `derive_observer` proves `Observer c cs Obs sources`: it reads each field of
+`Obs` with the read operation its source names, called on the states directly
+(no JSON), so the hole hunt reads what the Go test reads without paying for an
+encode and decode on every step. A source that names an operation or a callee
+that does not exist is an error here, when the system is declared. -/
+elab "derive_observer" : tactic => withMainContext do
+  let goal ← getMainGoal
+  let goalTy ← instantiateMVars (← goal.getType)
+  let (``Observer, #[c, cs, obs, srcs]) := goalTy.getAppFnArgs
+    | throwError "derive_observer: expected an Observer, got {goalTy}"
+  let callerSvc := mkApp (mkConst ``CallingService.toService) c
+  let callees ← obsCallees cs
+  let sources ← (← obsList srcs).mapM fun p => do
+    let (``Prod.mk, #[_, _, f, src]) := (← whnfD p).getAppFnArgs
+      | throwError "derive_observer: not a pair: {p}"
+    return (← obsStr f, ← whnfD src)
+  let obsTy ← whnfD obs
+  let .const obsName _ := obsTy | throwError "derive_observer: Obs is not a structure: {obsTy}"
+  unless isStructure (← getEnv) obsName do throwError "derive_observer: Obs is not a structure"
+  let obsCtorName := (getStructureCtor (← getEnv) obsName).name
+  let fields ← forallTelescopeReducing (← inferType (mkConst obsCtorName)) fun xs _ =>
+    xs.mapM fun x => do return ((← x.fvarId!.getDecl).userName.toString, ← inferType x)
+  for (f, _) in sources do
+    unless fields.any (·.1 == f) do throwError "derive_observer: Obs has no field {f}"
+    -- The Go test fills a field once per source, so a second one would disagree.
+    if (sources.filter (·.1 == f)).length > 1 then
+      throwError "derive_observer: more than one source for the field {f} of Obs"
+  let callerState ← mkAppM ``CallingService.State #[c]
+  let calleeStates ← mkAppM ``Callees.States #[cs]
+  let value ← withLocalDeclD `a callerState fun a => withLocalDeclD `b calleeStates fun b => do
+    -- The state of each callee: `b.1`, `b.2.1`, ...
+    let mut states : Array (Expr × Expr) := #[]
+    let mut x := b
+    for (s, rest) in callees do
+      let sTy ← mkAppM ``Service.State #[s]
+      let restTy ← mkAppM ``Callees.States #[rest]
+      states := states.push (s, ← mkAppOptM ``Prod.fst #[sTy, restTy, x])
+      x ← mkAppOptM ``Prod.snd #[sTy, restTy, x]
+    let reads ← fields.mapM fun (f, fTy) => do
+      let some (_, src) := sources.find? (·.1 == f)
+        | throwError "derive_observer: no source for the field {f} of Obs"
+      match src.getAppFnArgs with
+      | (``Source.caller, #[op]) =>
+        let (ctor, args) ← obsCtor callerSvc (← obsStr op)
+        unless args.isEmpty do throwError "derive_observer: the caller's {ctor} takes arguments"
+        mkAppM ``Service.read #[callerSvc, a, mkConst ctor]
+      | (``Source.callerEach, #[op, arg]) =>
+        let (ctor, args) ← obsCtor callerSvc (← obsStr op)
+        let arg ← obsStr arg
+        let #[(argName, argTy)] := args
+          | throwError "derive_observer: {ctor} must take exactly one argument, a Ref"
+        unless argName.toString == arg do
+          throwError "derive_observer: {ctor} takes {argName}, not {arg} as the source says"
+        let (``Ref, #[row]) := argTy.getAppFnArgs
+          | throwError "derive_observer: {ctor} does not take a Ref"
+        let some table := row.getAppFn.constName? | throwError "derive_observer: {argTy}"
+        let (``List, #[β]) := (← whnfD fTy).getAppFnArgs
+          | throwError "derive_observer: the field {f} of Obs is not a list"
+        let mk ← withLocalDeclD `i (mkConst ``Nat) fun i => do
+          mkLambdaFVars #[i] (mkApp (mkConst ctor) (mkApp2 (mkConst ``Ref.mk) row i))
+        let cast ← withLocalDeclD `i (mkConst ``Nat) fun i => do
+          let respTy ← mkAppM ``Service.Resp #[callerSvc, mkApp mk i |>.headBeta]
+          withLocalDeclD `r respTy fun r => mkLambdaFVars #[i, r] r
+        mkAppOptM ``Service.readEach
+          #[callerSvc, a, mkStrLit table.toString, mk, β, cast]
+      | (``Source.callee, #[name, op]) =>
+        let name ← obsStr name
+        let some (s, st) ← states.findM? fun (s, _) => do
+            return (← obsStr (mkApp (mkConst ``Service.name) s)) == name
+          | throwError "derive_observer: no callee named {name}"
+        let (ctor, args) ← obsCtor s (← obsStr op)
+        unless args.isEmpty do throwError "derive_observer: {name}'s {ctor} takes arguments"
+        mkAppM ``Service.read #[s, st, mkConst ctor]
+      | _ => throwError "derive_observer: not a Source: {src}"
+    -- do let f₁ ← read₁; ...; return ⟨f₁, ...⟩
+    let rec bindAll (i : Nat) (vals : Array Expr) : MetaM Expr := do
+      if h : i < fields.size then
+        let (f, fTy) := fields[i]
+        withLocalDeclD (Name.mkSimple f) fTy fun v => do
+          let k ← mkLambdaFVars #[v] (← bindAll (i + 1) (vals.push v))
+          mkAppOptM ``Except.bind #[mkConst ``String, fTy, obsTy, reads[i]!, k]
+      else
+        mkAppOptM ``Except.pure #[mkConst ``String, obsTy, mkAppN (mkConst obsCtorName) vals]
+    mkAppOptM ``Observer.mk #[c, cs, obs, srcs, ← mkLambdaFVars #[a, b] (← bindAll 0 #[])]
+  unless ← isDefEq (← inferType value) goalTy do
+    throwError "derive_observer: made {← inferType value}, expected {goalTy}"
+  goal.assign value
+
+end Observer
 
 /-- A caller, the services it calls, and the invariants of them together,
 stated on what tests can observe (`Obs`). -/
@@ -231,6 +367,10 @@ structure System where
   Obs : Type
   /-- For each field of `Obs`, the read operation it comes from. -/
   sources : List (String × Source)
+  /-- How the hole hunt reads `Obs`: made from `sources` when the system is
+  declared. `{ sys with sources := ... }` does not remake it (a type error);
+  declare the system again instead. -/
+  observe : Observer caller callees Obs sources := by derive_observer
   invariants : List (Inv Obs) := []
   [obsApi : Api Obs]
 
@@ -326,40 +466,8 @@ def step (w : World sys) : Event sys → World sys
     | none => w
   | .restart => { w with caller := sys.caller.restart w.caller, waiting := [] }
 
-/-- How many rows `callerEach` reads at most: a guard against a read operation
-that never answers an error. -/
-def maxRows : Nat := 1000
-
-/-- Run the caller's read operation `op` (in its JSON form). -/
-def queryCaller (sys : System) (st : sys.caller.State) (op : Json) : Except String Json :=
-  sys.caller.toService.query st op
-
-/-- `Obs` of a world, collected as `sources` says: the same read operations the
-Go test calls. -/
-def observe (sys : System) (w : World sys) : Except String sys.Obs := do
-  let _ := sys.obsApi
-  let fields ← sys.sources.mapM fun (field, src) => do
-    let v ← match src with
-      | .caller op => queryCaller sys w.caller (Json.mkObj [(tagKey, op)])
-      | .callerEach op arg =>
-        -- Every row: until the first id the operation rejects (rows are 0..n-1).
-        -- Running out of fuel is an error, not a silently cut list.
-        let rec rows (i : Nat) (fuel : Nat) (acc : Array Json) : Except String (Array Json) :=
-          match fuel with
-          | 0 => .error s!"{op} answered more than {maxRows} rows: does it reject an id that does not exist?"
-          | fuel + 1 =>
-            match queryCaller sys w.caller (Json.mkObj [(tagKey, op), (arg, toJson i)]) with
-            | .ok v => rows (i + 1) fuel (acc.push v)
-            | .error _ => .ok acc
-        pure (Json.arr (← rows 0 (maxRows + 1) #[]))
-      | .callee c op => sys.callees.query w.callees c (Json.mkObj [(tagKey, op)])
-    return (field, v)
-  match (Api.dec (Json.mkObj fields) : Except DecodeError sys.Obs) with
-  | .ok o => return o
-  | .error e => throw s!"Obs from the sources: {repr e}"
-
 /-- `w` with its `Obs`. -/
-def observed (w : World sys) : World sys := { w with obs := sys.observe w }
+def observed (w : World sys) : World sys := { w with obs := sys.observe.run w.caller w.callees }
 
 /-- Each side's own invariants and the system's, on one world (`observed`). An
 `Obs` the sources cannot make breaks a pseudo-invariant, so a wrong `sources`
@@ -405,6 +513,7 @@ def toService (sys : System) : Service :=
     init := fun c => observed (sys.init c)
     step := fun w e => .ok (observed (step w e), ())
     invariants := sys.allInvariants
+    tables := fun w => sys.caller.tables w.caller ++ sys.callees.tables w.callees
     respApi := fun _ => inferInstance }
 
 end System
