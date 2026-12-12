@@ -1,0 +1,247 @@
+import Lean
+import LeanGoSpec.Core
+import LeanGoSpec.Prop
+
+/-!
+Collecting what the Go code needs from a `@[api_service]` value.
+
+Everything is reached from the service: the `Config`, the arguments of each
+`Op` constructor, each `Resp op`, and the `Error` type. Types the API does not
+mention (the state, ghost counters) are never visited, so they never reach Go.
+-/
+
+namespace LeanGoSpec.Gen
+
+open Lean Meta
+
+/-- Go names: `apiError` → `APIError`, `id` → `ID`. -/
+def initialisms : List String := ["id", "api", "url", "http", "json", "uuid"]
+
+def camelWords (s : String) : List String := Id.run do
+  let mut words : Array String := #[]
+  let mut cur := ""
+  for c in s.toList do
+    if c.isUpper && !cur.isEmpty then
+      words := words.push cur
+      cur := ""
+    cur := cur.push c
+  if !cur.isEmpty then words := words.push cur
+  return words.toList
+
+def goName (s : String) : String :=
+  String.join <| (camelWords s).map fun w =>
+    if initialisms.contains w.toLower then w.toUpper else w.capitalize
+
+def goKeywords : List String :=
+  ["break", "case", "chan", "const", "continue", "default", "defer", "else", "fallthrough",
+   "for", "func", "go", "goto", "if", "import", "interface", "map", "package", "range",
+   "return", "select", "struct", "switch", "type", "var"]
+
+/-- A Lean field or argument name as a Go identifier (`type` → `type_`). -/
+def goParam (n : Name) : String :=
+  let s := n.toString
+  if goKeywords.contains s then s ++ "_" else s
+
+inductive GoTy where
+  | prim (name : String)
+  | named (name : String)
+  | slice (t : GoTy)
+  | ptr (t : GoTy)
+  deriving Inhabited, BEq, Repr
+
+partial def GoTy.render : GoTy → String
+  | .prim n | .named n => n
+  | .slice t => s!"[]{t.render}"
+  | .ptr t => s!"*{t.render}"
+
+structure GoField where
+  lean : Name
+  go : String
+  ty : GoTy
+  deriving Inhabited, Repr
+
+structure GoRule where
+  field : Name
+  /-- Same text as `T.validate`'s error on the Lean side. -/
+  text : String
+  expr : PExpr
+  deriving Inhabited, Repr
+
+inductive GoDecl where
+  | entity (lean : Name) (name : String) (doc : Option String) (fields : Array GoField)
+      (rules : Array GoRule)
+  | enum (lean : Name) (name : String) (doc : Option String) (constPrefix : String)
+      (ctors : Array (String × String × Option String))
+  | struct (lean : Name) (name : String) (doc : Option String) (fields : Array GoField)
+  | id (target : Name) (name : String)
+  deriving Inhabited, Repr
+
+def GoDecl.goName : GoDecl → String
+  | .entity _ n .. | .enum _ n .. | .struct _ n .. | .id _ n => n
+
+/-- One operation: a Handler method. `resp` is `none` for `Unit`. -/
+structure GoOp where
+  ctor : Name
+  name : String
+  doc : Option String
+  args : Array GoField
+  resp : Option GoTy
+  deriving Inhabited, Repr
+
+structure Collected where
+  decls : Array GoDecl := #[]
+  consts : Array (String × Nat) := #[]
+  seen : NameSet := {}
+  errorType : Name := .anonymous
+  deriving Inhabited
+
+abbrev GenM := StateT Collected MetaM
+
+def docOf (n : Name) : MetaM (Option String) := do
+  return (← findDocString? (← getEnv) n).map String.trimAscii |>.map (·.toString)
+
+def addConsts : PExpr → GenM Unit
+  | .const c v => do
+    let n := goName c.getString!
+    -- Go names drop the namespace, so `A.max` and `B.max` would share one const.
+    match (← get).consts.find? (·.1 == n) with
+    | some (_, v') =>
+      if v' != v then throwError "lean-go-spec: {c} and another constant are both {n} in Go"
+    | none => modify fun s => { s with consts := s.consts.push (n, v) }
+  | .strLen e | .listLen e | .not e => addConsts e
+  | .cmp _ a b | .and a b | .or a b => do addConsts a; addConsts b
+  | .var _ | .nat _ => pure ()
+
+/-- An upper bound of field `f` that the rules state directly (`f ≤ n`, `f < n`). -/
+def upperBound (f : Name) (rules : Array GoRule) : Option Nat :=
+  rules.findSome? fun r =>
+    match r.expr with
+    | .cmp "≤" (.var v) (.nat n) | .cmp "≤" (.var v) (.const _ n) => if v == f then some n else none
+    | .cmp "<" (.var v) (.nat n) | .cmp "<" (.var v) (.const _ n) => if v == f then some (n - 1) else none
+    | _ => none
+
+def natTy (bound : Option Nat) : GoTy :=
+  match bound with
+  | some n => if n < 2 ^ 32 then .prim "uint32" else .prim "uint64"
+  | none => .prim "uint64"
+
+mutual
+
+partial def goType (e : Expr) : GenM GoTy := do
+  let e ← instantiateMVars e
+  match e.getAppFnArgs with
+  | (``Nat, #[]) => return natTy none
+  | (``Int, #[]) => return .prim "int64"
+  | (``String, #[]) => return .prim "string"
+  | (``Bool, #[]) => return .prim "bool"
+  | (``PUnit, #[]) | (``Unit, #[]) => throwError "lean-go-spec: Unit reaches Go only as a Resp or the Config"
+  | (``List, #[a]) => return .slice (← goType a)
+  | (``Option, #[a]) => return .ptr (← goType a)
+  | (``LeanGoSpec.Ref, #[a]) =>
+    let .const target _ := a.getAppFn | throwError "Ref of a type that is not a constant: {a}"
+    let name := goName target.getString! ++ "ID"
+    unless (← get).seen.contains (`Ref ++ target) do
+      modify fun s => { s with
+        seen := s.seen.insert (`Ref ++ target), decls := s.decls.push (.id target name) }
+    return .named name
+  | (n, #[]) =>
+    unless (← get).seen.contains n do
+      modify fun s => { s with seen := s.seen.insert n }
+      collectNamed n
+    return .named (goName n.getString!)
+  | _ => throwError "lean-go-spec: no Go type for {e}"
+
+partial def collectNamed (n : Name) : GenM Unit := do
+  let env ← getEnv
+  let some (.inductInfo ind) := env.find? n
+    | throwError "lean-go-spec: {n} is not a structure or inductive"
+  let doc ← docOf n
+  let name := goName n.getString!
+  -- Go names drop the namespace, so `A.Status` and `B.Status` would clash.
+  if (← get).decls.any (·.goName == name) then
+    throwError "lean-go-spec: {n} and another type are both {name} in Go"
+  if isStructure env n then
+    let ctor := getStructureCtor env n
+    let (data, rules) ← forallTelescopeReducing ctor.type fun xs _ => do
+      let mut data := #[]
+      let mut rules := #[]
+      for x in xs do
+        let d ← x.fvarId!.getDecl
+        if ← isProp d.type then
+          match ← PExpr.parse d.type with
+          | .ok p => rules := rules.push { field := d.userName, text := s!"{d.userName}: {p.text}", expr := p }
+          | .error m => throwError "lean-go-spec: {n}.{d.userName} does not translate to Go: {m}"
+        else
+          data := data.push (d.userName, d.type)
+      return (data, rules)
+    for r in rules do addConsts r.expr
+    -- Rules compare fields with each other (`lo ≤ hi`), so all `Nat` fields of
+    -- an entity share the widest width any of them needs.
+    let natWidths := data.filterMap fun (f, ty) =>
+      if ty.isConstOf ``Nat then some (natTy (upperBound f rules)) else none
+    let natGo := if natWidths.all (· == .prim "uint32") then .prim "uint32" else natTy none
+    let fields ← data.mapM fun (f, ty) => do
+      let goTy ← if ty.isConstOf ``Nat then pure natGo else goType ty
+      return { lean := f, go := goName f.toString, ty := goTy : GoField }
+    if rules.isEmpty then
+      modify fun s => { s with decls := s.decls.push (.struct n name doc fields) }
+    else
+      modify fun s => { s with decls := s.decls.push (.entity n name doc fields rules) }
+  else
+    let mut ctors := #[]
+    for c in ind.ctors do
+      let info ← getConstInfoCtor c
+      if info.numFields != 0 then
+        throwError "lean-go-spec: {c} has arguments; data-carrying inductives do not reach Go yet"
+      let s := c.getString!
+      ctors := ctors.push (s, s, ← docOf c)
+    let pre := if n == (← get).errorType then "Err" else name
+    modify fun s => { s with decls := s.decls.push (.enum n name doc pre ctors) }
+
+end
+
+structure ServiceInfo where
+  decl : Name
+  name : String
+  /-- `none` for `Unit`. -/
+  config : Option GoTy
+  ops : Array GoOp
+  error : String
+  collected : Collected
+  deriving Inhabited
+
+def stringLit (e : Expr) : MetaM String := do
+  match ← whnfD e with
+  | .lit (.strVal s) => return s
+  | e => throwError "lean-go-spec: expected a string literal, got {e}"
+
+def collectService (svc : Name) : MetaM ServiceInfo := do
+  let field (f : Name) := whnfD (mkApp (Lean.mkConst f) (Lean.mkConst svc))
+  let name ← stringLit (← field ``Service.name)
+  let configTy ← field ``Service.Config
+  let opTy ← field ``Service.Op
+  let errTy ← field ``Service.Error
+  let .const opName _ := opTy | throwError "lean-go-spec: Op of {svc} is not a constant"
+  let .const errName _ := errTy | throwError "lean-go-spec: Error of {svc} is not a constant"
+  let respFn := mkApp (Lean.mkConst ``Service.Resp) (Lean.mkConst svc)
+  let go : GenM (Option GoTy × Array GoOp × String) := do
+    modify fun s => { s with errorType := errName }
+    let config ← if configTy.isConstOf ``PUnit then pure none else some <$> goType configTy
+    let some (.inductInfo ind) := (← getEnv).find? opName | throwError "{opName} is not an inductive"
+    let mut ops := #[]
+    for c in ind.ctors do
+      let info ← getConstInfoCtor c
+      let op ← forallTelescopeReducing info.type fun xs _ => do
+        let args ← xs.mapM fun x => do
+          let d ← x.fvarId!.getDecl
+          return { lean := d.userName, go := goParam d.userName, ty := ← goType d.type : GoField }
+        let r ← whnfD (mkApp respFn (mkAppN (Lean.mkConst c) xs))
+        let resp ← if r.isConstOf ``PUnit then pure none else some <$> goType r
+        return { ctor := c, name := goName c.getString!, doc := ← docOf c, args, resp : GoOp }
+      ops := ops.push op
+    let errGo ← goType errTy
+    return (config, ops, errGo.render)
+  let ((config, ops, error), collected) ← go.run {}
+  return { decl := svc, name, config, ops, error, collected }
+
+end LeanGoSpec.Gen
