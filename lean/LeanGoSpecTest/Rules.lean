@@ -104,6 +104,123 @@ inductive EvenOp | put (n : Even)
   Error := Err
   step s _ := .ok (s, ())
 
+/-- Two operations whose names are the same Go method. -/
+inductive ClashOp | getId | getID
+  deriving Api
+
+@[api_service] def clashOps : Service where
+  name := "clashOps"
+  Config := Unit
+  State := Unit
+  init _ := ()
+  Op := ClashOp
+  Resp := fun _ => Unit
+  Error := Err
+  step s _ := .ok (s, ())
+
+/-- Two fields whose names are the same Go field. -/
+structure ClashFields where
+  userId : String
+  userID : String
+  deriving Api
+
+inductive ClashFieldOp | put (c : ClashFields)
+  deriving Api
+
+@[api_service] def clashFields : Service where
+  name := "clashFields"
+  Config := Unit
+  State := Unit
+  init _ := ()
+  Op := ClashFieldOp
+  Resp := fun _ => Unit
+  Error := Err
+  step s _ := .ok (s, ())
+
+/-- Names Go does not allow: a prime, a question mark and a subscript. -/
+structure Primed where
+  ok? : Bool
+  x₁ : String
+  deriving Api
+
+inductive PrimedOp | put' (p' : Primed)
+  deriving Api
+
+/-- A field with a prime: its JSON key cannot be a Go struct tag. -/
+structure TagPrime where
+  x' : String
+  deriving Api
+
+inductive TagPrimeOp | put (t : TagPrime)
+  deriving Api
+
+@[api_service] def tagPrime : Service where
+  name := "tagPrime"
+  Config := Unit
+  State := Unit
+  init _ := ()
+  Op := TagPrimeOp
+  Resp := fun _ => Unit
+  Error := Err
+  step s _ := .ok (s, ())
+
+/-- Two arguments that are both `op_` in the generated test. -/
+inductive LocalOp | put (op : Bool) (op? : Bool)
+  deriving Api
+
+@[api_service] def clashLocals : Service where
+  name := "clashLocals"
+  Config := Unit
+  State := Unit
+  init _ := ()
+  Op := LocalOp
+  Resp := fun _ => Unit
+  Error := Err
+  step s _ := .ok (s, ())
+
+/-- An operation that is the model adapter's `Reset`. -/
+inductive ResetOp | reset
+  deriving Api
+
+@[api_service] def clashReset : Service where
+  name := "clashReset"
+  Config := Unit
+  State := Unit
+  init _ := ()
+  Op := ResetOp
+  Resp := fun _ => Unit
+  Error := Err
+  step s _ := .ok (s, ())
+
+@[api_service] def primed : Service where
+  name := "primed"
+  Config := Unit
+  State := Unit
+  init _ := ()
+  Op := PrimedOp
+  Resp := fun _ => Unit
+  Error := Err
+  step s _ := .ok (s, ())
+
+/-- A constant of an enum that is the name of a type. -/
+inductive Kind | a
+  deriving Api
+structure KindA where
+  s : String
+  deriving Api
+inductive KindOp | put (k : Kind) (x : KindA)
+  deriving Api
+
+@[api_service] def clashGlobal : Service where
+  name := "clashGlobal"
+  Config := Unit
+  State := Unit
+  init _ := ()
+  Op := KindOp
+  Resp := fun _ => Unit
+  Error := Err
+  step s _ := .ok (s, ())
+
 /-- The error text of the codegen, or "" when it succeeds. -/
 def genError (svc : Lean.Name) : Lean.MetaM String := do
   try discard <| collectService svc; return ""
@@ -127,5 +244,28 @@ run_meta do
     throwError "noRead: {info.warnings}"
   let info ← collectService ``Examples.Reservation.service
   unless info.warnings.isEmpty do throwError "reservation: {info.warnings}"
+  -- Names that are the same in Go are an error, not a Go compile error later.
+  let e ← genError ``clashOps
+  unless (e.splitOn "GetID").length > 1 do throwError "clashOps: {e}"
+  let e ← genError ``clashFields
+  unless (e.splitOn "UserID").length > 1 do throwError "clashFields: {e}"
+  let e ← genError ``clashGlobal
+  unless (e.splitOn "KindA").length > 1 do throwError "clashGlobal: {e}"
+  -- A prime or a question mark becomes a Go identifier.
+  let info ← collectService ``primed
+  let ops := info.ops.map (·.name)
+  unless ops == #["PutPrime"] do throwError "primed ops: {ops}"
+  let args := info.ops.flatMap (·.args.map (·.go))
+  unless args == #["pPrime"] do throwError "primed args: {args}"
+  let fields := info.collected.decls.flatMap fun
+    | .struct _ _ _ fs => fs.map (·.go)
+    | _ => #[]
+  unless fields == #["Ok_", "X1"] do throwError "primed fields: {fields}"
+  let e ← genError ``tagPrime
+  unless (e.splitOn "struct tag").length > 1 do throwError "tagPrime: {e}"
+  let e ← genError ``clashLocals
+  unless (e.splitOn "op_").length > 1 do throwError "clashLocals: {e}"
+  let e ← genError ``clashReset
+  unless (e.splitOn "Reset").length > 1 do throwError "clashReset: {e}"
 
 end RulesTest

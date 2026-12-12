@@ -30,19 +30,6 @@ def findDecl (info : ServiceInfo) (goName : String) : Option GoDecl :=
   info.collected.decls.find? fun
     | .entity _ n .. | .enum _ n .. | .struct _ n .. | .id _ n => n == goName
 
-/-- Names the generated test declares itself. An argument or entity field with
-one of these names would shadow it (or redeclare it) and the test would not compile. -/
-def testNames : List String :=
-  ["t", "m", "h", "ctx", "refs", "op", "got", "err", "v", "label", "lgs", "rapid", "reflect",
-   "refTables",
-   -- The system test's (`renderSystemTest`).
-   "check", "net", "callee", "sys", "obs"]
-
-/-- A Go local for an argument or entity field in the generated test. -/
-def testLocal (n : Name) : String :=
-  let s := goParam n
-  if testNames.contains s then s ++ "_" else s
-
 def drawPrim (ty : GoTy) (hi : Nat) (label : String) : Except String String :=
   match ty with
   | .prim "uint32" => .ok s!"rapid.Uint32Range(0, {hi}).Draw(t, {label})"

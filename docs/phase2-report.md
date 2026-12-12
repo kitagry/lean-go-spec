@@ -189,3 +189,74 @@ H3: K1 settledIsConsistent breaks after 5 operation(s)
 
 ### コードレビュー (`/code-review high --fix`)
 正しさのバグは無かった。直したのは実装の書き方 4 件: 呼び出しごとにその呼び先のエラー型だけを「答え」とみなす (在庫の呼び出しが決済のエラーを受けない)、id の範囲の確かめを `uint64` で行う、名前付きの返り値の影を消す、フィールド名 `os` を `orders` に。直した後も検出率は同じ (4 種とも 100・1000 ケースで 20/20、バグなしは 0/20)。
+
+## P4: 名前の Go 化 (F8)・回帰
+
+### 名前の Go 化 (F8)
+- Lean の名前の部分を Go の識別子にする処理を `goIdent` の 1 か所にまとめた。`'` は `Prime` (`size'` → `SizePrime`)、Go で使えない ASCII の文字 (`?` / `!`) は `_` (`verbose?` → `verbose_`)、下付きの数字は数字 (`x₁` → `X1`)。それ以外の ASCII 以外の文字はそのまま残す (Go は Unicode の文字を識別子に使える)
+- **Go で同じ名前になるものを codegen のエラーにした** (`checkNames`)。スコープは、Handler のメソッド (`getId` と `getID`、アダプタの `Reset` と操作 `reset`)、操作ごとの引数 (Handler・アダプタ・生成したテストのそれぞれの綴りで。テストが足す `xRaw` / `xOK` も含む)、型ごとのフィールドと `NewX` の引数、パッケージの最上位 (型・`NewX`・`XWire`・enum の定数・数の定数・`Handler`・`ValidationError`)。Phase 1 では Go のコンパイルエラーになっていた
+- structure のフィールド名に `'` があると、Go の JSON のタグ (`json:"x'"`) が実行時に encode・decode を拒む。codegen のエラーにした (操作の引数や構築子の名前の `'` は JSON のキーにならないので使える)
+- 「`_` を足して予約語を避ける」処理が 3 か所に別々にあったのを `escapeLocal` にまとめ、衝突の検査が生成するコードと同じ綴りを見るようにした
+- `LeanGoSpecTest/Rules.lean` に衝突と名前の変換のテスト、Fixture に `size' (verbose? : Bool)` を足し、Go でコンパイルできて差分テストが通ることを確かめた
+- 残したもの: Lean の型の名前が呼び先の client の別名 (`PaymentClient`) と同じになる衝突は検出しない (別名は codegen の実行ファイルの側でしか分からない)。`«»` で囲む名前は扱わない
+
+### コードレビュー (`/code-review high --fix`)
+上の JSON のタグ、テストのローカル変数の衝突 (`op` と `op?` がどちらも `op_` になる)、アダプタの `Reset`、`Handler` / `ValidationError`、下付きの数字の 7 件を直した。
+
+### 回帰 (P4 の最後に全部測り直した)
+Lean (50 シード):
+
+| 表 | 結果 |
+|---|---|
+| 予約 (Phase 0 の穴 H1〜H3、`reservation-hunt`) | Phase 1 と全部同じ数字 |
+| shop (compose の穴 (a)(b)(c)、`shop-hunt`) | 検出率は Phase 1 と全部同じ。時間は P2 の表のとおり 5〜10 倍 |
+| 在庫 (`inventory-hunt`) | H2 (在庫側) / V1: 100 件 29 (P1 は 35)、1000 件 50、10000 件 50。直した版 0。P2 で在庫に `items` 操作を足し、操作の種類が 4 → 5 に増えて 1 つあたりの引かれる率が下がったため |
+| store (`store-hunt`、素朴な生成器なし) | 検出率は P2 の表と全部同じ数字 (H2 / K3 は 4 / 41 / 50)。縮めた反例も同じ |
+
+Go (シード 1〜20、バグなしは全部 0/20):
+
+| サービス | バグ | ケース数 | 結果 |
+|---|---|---|---|
+| 予約 (Phase 0) | `offByOne` / `cancelConfirmed` / `refundKeepsSeats` / `refundToCancelled` | 100 | 20/20 ×4 |
+| 決済 (compose) | `refundUnknownNotFound` / `refundForgetsKey` | 100 | 20/20 ×2 |
+| 在庫 (P1) | `partialReserve` / `releaseTwice` | 100 | 20/20 ×2 |
+| shop の予約 (compose) | `newKeyPerRetry` / `newKeyPerConfirm` / `refundSkipsUnknown` / `pendingOnTimeout` | 1000 | 20/20 ×4 |
+| 注文 (P3) | `noRefundOnStockOut` / `newKeyPerRetry` / `timeoutIsFailure` / `cancelOnlyStock` | 1000 | 20/20 ×4 |
+
+## まとめ
+
+### 直したもの (計画の F1〜F9)
+| # | 中身 | 節目 | 結果 |
+|---|---|---|---|
+| F1 | 呼び先 2 つ以上 | P2・P3 | `Out` をライブラリが作る (Q1 の案 A)。型の扱いは試作 1 回で通り、案 B に切り替えずに済んだ |
+| F2 | `Service` と `Calls` を 1 つの宣言から | P2 | `CallingService`。`dropSends` を利用者が書かない |
+| F3 | 呼び先の config | P1・P3 | 呼び先のモデルの `Reset` に config を渡し、作られた行数を返す |
+| F4 | `List` / `Option` / structure の中の `Ref` | P1 | 生成器を `drawExpr` 1 つで組み立てる |
+| F5 | view・list・config の中の id を覚える | P1 | `SeenIn` (reflect) と `$reset` の行数 |
+| F6 | サービスをまたぐ `Ref` | P3 | 呼び先の `Reset` の行数を呼ぶ側の `refs` に入れる |
+| F7 | `sources` と `observe` の食い違い | P2 | `observe` を消し、Lean も `sources` から `Obs` を作る |
+| F8 | 名前の Go 化 | P4 | `goIdent` と、Go で同じ名前になるものの検出 |
+| F9 | config の生成が毎回失敗 | P1 | `#hunt` がエラーにする |
+
+### 新しい題材で見つかった生成器の穴 (計画に無かったもの)
+- `#hunt` のマクロが展開できなかった (Phase 1 の最後から壊れていたが、`#hunt` を使うテストが無かった)。P1 のレビューで見つけ、テストを足した
+- 呼ぶ側の view が、存在しない呼び先の id (存在しない品目を指す明細) をそのまま返すと、Go のテストが品目の数を多く数えた。P1 で「今の例には無い」と残した制約が、3 サービスで実際に起きた (P2 のレビューで直した)
+- `Obs` を `sources` から作ると、穴探しが 5〜10 倍遅くなった (F7 の代償。1 歩に 1 回にして一部取り戻した)
+- 仕込んだ穴のうち H2 (補償の二重) は 1000 件で 41/50 で、計画の確かめ方に届かなかった。Lean の生成器が `Ref` を状態を見ずに選ぶ (決まり 1) ので、config で作られた品目の数を知らず、確定まで届く注文が少ない。Go 側は F5 で数を知るようにしたが、Lean 側は Phase 1 の方針のまま
+- 計画で「2 つのサービスにまたがる」とした H2 は、在庫の release が冪等でないだけで、ネットワークの重複で起きた。呼ぶ側の書き方で防げない穴は、呼ばれる側の単体の穴探しで見つかる (P1 で見つかった)
+
+### 利用者が書くもの (3 サービスの題材)
+- 仕様: 在庫 約 210 行、注文 約 230 行、全体 (Obs・K1〜K4・穴) 約 90 行。決済は Phase 1 のまま
+- 呼ぶ側に増えたのは、呼び先の並び (`callees := [Inventory.service.sig, Payment.service.sig]`)、送る要求を作る 1 行の関数 2 つ (`toStock` / `toPay`)、`links` の 1 行
+- 穴探し: `derive_hunt_gens` × 3 と `system_gens% (Store.system h)`
+- Go: 実装と `newTestHandler(inventory InventoryClient, payment PaymentClient) Handler` の 1 行、`go:generate` の 1 行 (`--callee` を呼び先の数だけ)
+- ライブラリと codegen は Lean で約 2700 行 (Phase 1 は約 2100)、Go の `lgs` は約 490 行 (約 420)
+
+### 見積もりとの比較
+計画の見積もりは 11〜18 人日、LLM の壁時計で 2〜4 時間。実際は承認 (21:54 の commit) から P4 の commit まで約 55 分。各節目の `/code-review high --fix` (1 回 3〜5 分) と、検出率の計測 (store の表は素朴な生成器との比較込みで約 10 分、裏で回した) を含む。一番の難所と見た「呼び先のリストを型で扱う」は、`Out` を帰納型にすると宇宙のレベルが合わず、和型を返す関数にしたら通った (試作 2 回)。
+
+### 次に向けた気づき
+- **Lean の `Ref` の生成器に、config で作られた行の数を渡す**。H2 のような深い穴の検出率が上がるはず。Phase 1 で「状態を見ずに選ぶ」とした理由 (縮めの安定) は、config の行数が操作の列で変わらないので崩れない
+- **`sources` を JSON を通さずに実行する**。読む操作の構築子を elaborate 時に作れば、穴探しの速さは Phase 1 に戻るはず
+- **`callerEach` の読み方を Lean と Go でそろえる** (P2 の残した制約)
+- 呼ぶ側の Go の実装は同期で、Lean のモデルは非同期 (送る / 返事を受ける)。Phase 1 と同じく、Go のテストは不変条件だけで比べるので、この違いはテストを邪魔しなかった。合成モデルとの比較 (l の Go 側) を足すなら、ここが難所になる

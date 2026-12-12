@@ -38,16 +38,20 @@ inductive Op
   | list
   /-- The names of the items `ids` and `one` point at that exist, in order. -/
   | pick (ids : List (Ref Item)) (one : Option (Ref Item))
+  /-- How many items there are, under a name Go does not allow (`size'`). -/
+  | size' (verbose? : Bool)
   deriving Api
 
 abbrev Op.Resp : Op → Type
   | .put .. => Ref Item
   | .list => List Item
   | .pick .. => List Name
+  | .size' _ => Nat
 
 def step (s : List Item) : (op : Op) → Except Err (List Item × op.Resp)
   | .put name window => return (s ++ [⟨name, window, 0, [], none⟩], ⟨s.length⟩)
   | .list => return (s, s)
+  | .size' _ => return (s, s.length)
   | .pick ids one => return (s, (ids ++ one.toList).filterMap fun r => (s[r.idx]?).map (·.name))
 
 @[api_service]

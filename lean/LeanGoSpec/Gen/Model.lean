@@ -20,11 +20,9 @@ partial def GoTy.qualify (pkg : String) : GoTy → GoTy
   | .slice t => .slice (t.qualify pkg)
   | .ptr t => .ptr (t.qualify pkg)
 
-/-- Locals and packages of the generated methods (the service's `pkg` among
-them) that an argument must not shadow. -/
-def adapterLocal (pkg : String) (n : Name) : String :=
-  let s := goParam n
-  if [pkg, "m", "f", "ctx", "out", "err", "lgs", "isSpecErr"].contains s then s ++ "_" else s
+/-- An argument as a local of the generated methods, which must not shadow
+`adapterNames` or the service's package `pkg`. -/
+def adapterLocal (pkg : String) (n : Name) : String := escapeLocal (pkg :: adapterNames) n
 
 def opParams (pkg : String) (op : GoOp) : String :=
   ", ".intercalate ("ctx context.Context" ::

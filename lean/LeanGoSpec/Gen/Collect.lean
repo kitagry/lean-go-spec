@@ -28,8 +28,19 @@ def camelWords (s : String) : List String := Id.run do
   if !cur.isEmpty then words := words.push cur
   return words.toList
 
+/-- A Lean name part as a Go identifier: a prime (`x'`) is spelled `Prime`, and
+any other ASCII character Go does not allow (`?`, `!`) becomes `_`. Subscript
+digits (`x₁`) are not Unicode digits, so Go rejects them: they become `x1`. Other
+non-ASCII characters Lean allows in a name are letters, which Go allows too. -/
+def goIdent (s : String) : String :=
+  String.join <| s.toList.map fun c =>
+    if c == '\'' then "Prime"
+    else if 0x2080 ≤ c.toNat && c.toNat ≤ 0x2089 then (Char.ofNat (c.toNat - 0x2080 + '0'.toNat)).toString
+    else if c.isAlphanum || c == '_' || c.toNat ≥ 128 then c.toString
+    else "_"
+
 def goName (s : String) : String :=
-  String.join <| (camelWords s).map fun w =>
+  String.join <| (camelWords (goIdent s)).map fun w =>
     if initialisms.contains w.toLower then w.toUpper else w.capitalize
 
 def goKeywords : List String :=
@@ -39,8 +50,29 @@ def goKeywords : List String :=
 
 /-- A Lean field or argument name as a Go identifier (`type` → `type_`). -/
 def goParam (n : Name) : String :=
-  let s := n.toString
+  let s := goIdent n.toString
   if goKeywords.contains s then s ++ "_" else s
+
+/-- `goParam n`, with `_` added when the generated code around it already uses
+that name (`taken`), so the argument does not shadow it. -/
+def escapeLocal (taken : List String) (n : Name) : String :=
+  let s := goParam n
+  if taken.contains s then s ++ "_" else s
+
+/-- Names the generated test declares itself. An argument or entity field with
+one of these names would shadow it (or redeclare it) and the test would not compile. -/
+def testNames : List String :=
+  ["t", "m", "h", "ctx", "refs", "op", "got", "err", "v", "label", "lgs", "rapid", "reflect",
+   "refTables",
+   -- The system test's (`renderSystemTest`).
+   "check", "net", "callee", "sys", "obs"]
+
+/-- A Go local for an argument or entity field in the generated test. -/
+def testLocal (n : Name) : String := escapeLocal testNames n
+
+/-- Locals and packages of the generated model and fault adapters, besides the
+service's own package, that an argument must not shadow. -/
+def adapterNames : List String := ["m", "f", "ctx", "out", "err", "lgs", "isSpecErr"]
 
 inductive GoTy where
   | prim (name : String)
@@ -234,6 +266,51 @@ partial def collectNamed (n : Name) : GenM Unit := do
 
 end
 
+/-- Fails when two Lean names (`lean`) are the same Go name (`go`) in one scope. -/
+def checkUnique (what : String) (names : Array (String × String)) : MetaM Unit := do
+  for i in [0:names.size] do
+    for j in [i+1:names.size] do
+      if names[i]!.2 == names[j]!.2 then
+        throwError "lean-go-spec: {names[i]!.1} and {names[j]!.1} are both {names[j]!.2} in Go ({what}); \
+          rename one"
+
+/-- Fails when a field name of `lean` cannot be its JSON key in a Go struct tag:
+encoding/json/v2 reserves `,`, `\` and quotes there, and Go 1.27 does not
+accept a quoted name either, so `json:"x'"` fails on every (un)marshal. -/
+def checkTagNames (lean : Name) (fields : Array GoField) : MetaM Unit := do
+  for f in fields do
+    if f.lean.toString.toList.any (",\\'\"`".toList.contains ·) then
+      throwError "lean-go-spec: field {f.lean} of {lean} cannot be a JSON key in a Go struct \
+        tag (encoding/json/v2 reserves `,`, `\\` and quotes there); rename it"
+
+/-- The names Go code generated from `c` declares, scope by scope: the package's
+top-level names, each type's fields and parameters. -/
+def checkNames (c : Collected) : MetaM Unit := do
+  let decls := c.decls.filter (!·.goName.contains '.')
+  let mut top : Array (String × String) := c.consts.map fun (n, _) => (s!"constant {n}", n)
+  -- Declared next to the types (`renderAPI`, `renderTypes`).
+  top := top.push ("the Handler interface", "Handler")
+  if decls.any (· matches .entity ..) then top := top.push ("the entities' error", "ValidationError")
+  for d in decls do
+    match d with
+    | .entity lean name _ fields _ =>
+      top := top ++ #[(toString lean, name), (s!"New of {lean}", s!"New{name}"),
+        (s!"wire form of {lean}", s!"{name}Wire")]
+      checkUnique s!"fields of {lean}" (fields.map fun f => (toString f.lean, f.go))
+      checkUnique s!"parameters of New{name}" (fields.map fun f => (toString f.lean, goParam f.lean))
+      checkUnique s!"locals of draw{name} in the test" (fields.map fun f => (toString f.lean, testLocal f.lean))
+      -- One field is its own JSON form; more go through `{name}Wire`, a tagged struct.
+      if fields.size > 1 then checkTagNames lean fields
+    | .struct lean name _ fields =>
+      top := top.push (toString lean, name)
+      checkUnique s!"fields of {lean}" (fields.map fun f => (toString f.lean, f.go))
+      checkTagNames lean fields
+    | .enum lean name _ pre ctors =>
+      top := top.push (toString lean, name)
+      top := top ++ ctors.map fun (ctor, _, _) => (s!"{lean}.{ctor}", s!"{pre}{goName ctor}")
+    | .id target name => top := top.push (s!"Ref {target}", name)
+  checkUnique "the package" top
+
 structure ServiceInfo where
   decl : Name
   name : String
@@ -289,7 +366,7 @@ def collectServiceExpr (svc : Expr) (decl : Name) (external : List (NameSet × S
             | (``LeanGoSpec.Ref, #[a]) => a.getAppFn.constName?
             | _ => none
           -- Every Handler method takes `ctx context.Context` first.
-          let go := if goParam d.userName == "ctx" then "ctx_" else goParam d.userName
+          let go := escapeLocal ["ctx"] d.userName
           return { lean := d.userName, go, ty := ← goType d.type, ref : GoField }
         let r ← whnfD (mkApp respFn (mkAppN (Lean.mkConst c) xs))
         let resp ← if r.isConstOf ``PUnit then pure none else some <$> goType r
@@ -302,6 +379,18 @@ def collectServiceExpr (svc : Expr) (decl : Name) (external : List (NameSet × S
         model answers with it when an argument breaks an entity's rules"
     let errGo ← goType errTy
     let extras ← extra.mapM goType
+    -- The model adapter (`renderModel`) has a `Reset` method next to the Handler's.
+    checkUnique "Handler methods" (ops.map (fun o => (toString o.ctor, o.name)) |>.push ("the model's Reset", "Reset"))
+    for o in ops do
+      checkUnique s!"parameters of {o.ctor}" (o.args.map fun a => (toString a.lean, a.go))
+      -- The adapters and the test add `_` to their own names, so `op` and `op?`
+      -- are both `op_` there even though they differ in the Handler.
+      checkUnique s!"parameters of {o.ctor} in the model adapter"
+        (o.args.map fun a => (toString a.lean, escapeLocal adapterNames a.lean))
+      checkUnique s!"locals of {o.ctor} in the test" <| o.args.flatMap fun a =>
+        let v := testLocal a.lean
+        #[(toString a.lean, v), (s!"{a.lean} (raw)", v ++ "Raw"), (s!"{a.lean} (ok)", v ++ "OK")]
+    checkNames (← get)
     return (config, ops, errGo.render, extras)
   let ((config, ops, error, extras), collected) ← go.run { external }
   return { decl, name, config, ops, error, collected, extras, warnings := readWarnings ops }

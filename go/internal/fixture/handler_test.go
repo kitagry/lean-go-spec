@@ -28,3 +28,7 @@ func (m *memory) Pick(_ context.Context, ids []ItemID, one *ItemID) ([]Name, err
 	}
 	return names, nil
 }
+
+func (m *memory) SizePrime(context.Context, bool) (uint64, error) {
+	return uint64(len(m.items)), nil
+}

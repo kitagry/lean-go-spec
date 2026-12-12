@@ -16,7 +16,7 @@ import (
 //
 //	func newTestHandler() Handler
 
-const specHash = "16433113574232464909"
+const specHash = "812313105011773913"
 
 func TestSpec(t *testing.T) {
 	m := lgs.StartModel(t, lgs.ModelPath("FIXTURE_MODEL", "fixture-model"), specHash)
@@ -61,6 +61,15 @@ func TestSpec(t *testing.T) {
 					return
 				}
 				got, err := h.Pick(ctx, ids, one)
+				lgs.Check[Err](t, m, op, got, err)
+				if err == nil {
+					refs.SeenIn(got)
+				}
+			},
+			"size'": func(t *rapid.T) {
+				verbose_, verbose_Raw, _ := lgs.Value(rapid.Bool().Draw(t, "verbose?"))
+				op := lgs.Op("size'", "verbose?", verbose_Raw)
+				got, err := h.SizePrime(ctx, verbose_)
 				lgs.Check[Err](t, m, op, got, err)
 				if err == nil {
 					refs.SeenIn(got)

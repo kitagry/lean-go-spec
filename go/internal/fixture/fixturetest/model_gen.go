@@ -10,7 +10,7 @@ import (
 	"github.com/kitagry/lean-go-spec/go/lgs"
 )
 
-const specHash = "16433113574232464909"
+const specHash = "812313105011773913"
 
 // Model is Fixture.service served by its Lean reference model, as a fixture.Handler.
 // An error that is not the spec's means the model process misbehaved.
@@ -43,5 +43,11 @@ func (m *Model) List(ctx context.Context) ([]fixture.Item, error) {
 func (m *Model) Pick(ctx context.Context, ids []fixture.ItemID, one *fixture.ItemID) ([]fixture.Name, error) {
 	var out []fixture.Name
 	err := lgs.Invoke[fixture.Err](m.m, lgs.Op("pick", "ids", ids, "one", one), &out)
+	return out, err
+}
+
+func (m *Model) SizePrime(ctx context.Context, verbose_ bool) (uint64, error) {
+	var out uint64
+	err := lgs.Invoke[fixture.Err](m.m, lgs.Op("size'", "verbose?", verbose_), &out)
 	return out, err
 }

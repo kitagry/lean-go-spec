@@ -14,4 +14,6 @@ type Handler interface {
 	List(ctx context.Context) ([]Item, error)
 	// The names of the items `ids` and `one` point at that exist, in order.
 	Pick(ctx context.Context, ids []ItemID, one *ItemID) ([]Name, error)
+	// How many items there are, under a name Go does not allow (`size'`).
+	SizePrime(ctx context.Context, verbose_ bool) (uint64, error)
 }

@@ -35,3 +35,7 @@ func (f faulty) List(ctx context.Context) ([]fixture.Item, error) {
 func (f faulty) Pick(ctx context.Context, ids []fixture.ItemID, one *fixture.ItemID) ([]fixture.Name, error) {
 	return lgs.Call(f.n, isSpecErr, func() ([]fixture.Name, error) { return f.h.Pick(ctx, ids, one) })
 }
+
+func (f faulty) SizePrime(ctx context.Context, verbose_ bool) (uint64, error) {
+	return lgs.Call(f.n, isSpecErr, func() (uint64, error) { return f.h.SizePrime(ctx, verbose_) })
+}
