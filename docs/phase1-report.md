@@ -71,3 +71,45 @@ go test ./...
 - 名前が Go で同じになる 2 つの構築子 (`getId` と `getID`) を検出しない (Go のコンパイルエラーになる)
 - `List (Ref α)` / `Option (Ref α)` の引数は参照として扱わない (決まり 4 の警告が出ることがある)
 - `types_gen.go` を書いた後に `api_gen.go` の gofmt が失敗すると、2 つのファイルの版がずれる (もう一度 gen すれば直る)
+
+## M3: 参照モデル CLI・rapid テストの生成 (部品 f, g)
+
+### 作ったもの
+- `lean/LeanGoSpec/Serve.lean`: `LeanGoSpec.serve service (spec_hash% M)`。利用者の CLI は 2 行 (`lean/Examples/ReservationMain.lean`)。1 行を処理する `handleLine` は純粋な関数にして `#guard` でテストした (`LeanGoSpecTest/Serve.lean`)
+  - 制御のメッセージは `$` で始まるキー (`{"$hello":{}}` / `{"$reset":<Config>}`)。操作は `$tag` の形そのまま
+  - エンティティの規則に反する引数は `invalidInput`、形の崩れたメッセージは `protocolError`
+  - **仕様のハッシュ**: `spec_hash% M` は、`M` と同じパッケージから import しているモジュールの `.olean` のハッシュを、CLI のコンパイル時に計算する。codegen も同じ計算をして `spec_gen_test.go` に埋める。食い違えば `go generate` を促して止まる (確かめた)。ソースではなく `.olean` にしたのは、lake が search path にビルドの出力しか置かないため
+- `go/lgs/`: 生成したテストが使う固定のライブラリ。プロセス管理 (compose の `leanproc` を移した)、`StartModel` (ハッシュの確認)、`Check` / `CheckErr` / `ExpectInvalid` (モデルと Handler の答えを比べる)、`Refs` (参照の生成器)
+- `spec_gen_test.go` の生成 (`lean/LeanGoSpec/Gen/Test.lean`)。値の定義域は Phase 0 の tuned 生成器と同じ考え方:
+  - エンティティの `Nat` は `0..min(上限 + 1, 20)` (上限の外を 1 つ含む)。`Seats` は 0..11、`Capacity` は 0..20 になり、Phase 0 の手書きと同じ
+  - 文字列のエンティティは長さの上限 + 1 まで
+  - plain な structure の `Nat` は 0..3
+  - `Ref α` は返り値で見た id + 存在しない id を 1 つ
+  - 規則に反する引数は Handler に渡さず (型が持てない)、モデルが `invalidInput` を返すことを確かめる
+- `go/examples/reservation/handler.go` / `bugs.go`: Phase 0 の実装とバグを移した。変えたのは `Get` が席数を `Seats` 型のまま返す 1 行だけ
+- `go/internal/fixture/`: Fixture にもモデルの CLI と実装を付け、例に無い経路 (2 フィールドのエンティティ、`あ` を含む文字列、`List` の返り値) を差分テストで確かめた
+
+### 検出率の再現 (Phase 0 のバグ 4 種)
+`RESERVATION_BUG=<名前>`、rapid の既定 (100 ケース)、シード 1〜20。
+
+| バグ | Phase 0 (手書きのテスト) | Phase 1 (生成したテスト) |
+|---|---|---|
+| `offByOne` | 20/20 | 20/20 |
+| `cancelConfirmed` | 20/20 | 20/20 |
+| `refundKeepsSeats` | 20/20 | 20/20 |
+| `refundToCancelled` | 20/20 | 20/20 |
+
+- バグなしの実装は 1000 ケースで食い違いなし (0.42 秒。Phase 0 は 0.38 秒)
+- 縮めた反例の例 (`refundKeepsSeats`): `config 2; create 1; create 2; confirm 1; refund 1; confirm 0` → モデルは ok、実装は soldOut。Phase 0 と同じ 5 操作
+
+### 手書きの見本 (`go/reservation/spec_gen_test.go`、約 250 行) との diff
+- 生成したテストは約 80 行。プロセス管理・返事の decode・比較 (Phase 0 では約 170 行) は `lgs` に移った
+- Phase 0 の見本は `Response` の直和を Go で decode する関数 (`decodeResponse`) を手で持っていた。`Op.Resp` にしたので、操作ごとに返り値の Go の型へ直接 decode でき、直和の decode が要らなくなった
+- `Check` は `cmp` で比べ、エンティティの非公開フィールドも見る。nil と空のスライスは同じとみなす (JSON ではどちらも `[]`)
+- 利用者が書くのは `newTestHandler(config Capacity) Handler` の 1 行で、Phase 0 と同じ
+
+### 残した制約 (コードレビューの指摘のうち直していないもの)
+- `Refs` は、返り値の型がちょうど `Ref α` の操作からしか id を覚えない。view や list の中の id、config で最初からある行は覚えない。`create` が view を返す仕様だと、`confirm` などには存在しない id しか渡らない (警告も出ない)
+- CLI は空行に返事をしない (Go の `lgs` は空行を送らない)
+- `go/lgs/proc.go` と compose の `go/compose/internal/leanproc` は同じコードの写し。compose は手書きの見本として残しているので触っていない
+- structure の引数の中の `Ref` は生成器が作れないので、codegen がエラーにする

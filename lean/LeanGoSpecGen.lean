@@ -1,5 +1,6 @@
 import LeanGoSpec
-import LeanGoSpec.Gen.Go
+import LeanGoSpec.Gen.Test
+import LeanGoSpec.Serve
 
 /-!
 `lean-go-spec gen <Module> --out <dir> --go-package <pkg> [--service <decl>]`
@@ -18,6 +19,8 @@ structure Args where
   out : String := ""
   pkg : String := ""
   service : Option Name := none
+  /-- The lake exe of the reference model; `<service name>-model` by default. -/
+  modelExe : Option String := none
 
 def parseArgs : List String → Args → Except String Args
   | [], a => if a.module.isAnonymous || a.out.isEmpty || a.pkg.isEmpty
@@ -26,6 +29,7 @@ def parseArgs : List String → Args → Except String Args
   | "--out" :: d :: rest, a => parseArgs rest { a with out := d }
   | "--go-package" :: p :: rest, a => parseArgs rest { a with pkg := p }
   | "--service" :: s :: rest, a => parseArgs rest { a with service := some s.toName }
+  | "--model-exe" :: e :: rest, a => parseArgs rest { a with modelExe := some e }
   | m :: rest, a => parseArgs rest { a with module := m.toName }
 
 def findService (env : Environment) (mod : Name) (wanted : Option Name) : Except String Name := do
@@ -49,8 +53,14 @@ def gen (a : Args) : IO Unit := do
   let (info, _) ← (collectService svc |>.run').toIO ctx { env }
   for w in info.warnings do IO.eprintln s!"lean-go-spec: warning: {w}"
   IO.FS.createDirAll a.out
+  let model : ModelExe := {
+    exe := a.modelExe.getD s!"{info.name}-model"
+    -- A service name like `my-svc` must still give a name a shell can set.
+    env := s!"{info.name.map fun c => if c.isAlphanum then c.toUpper else '_'}_MODEL" }
+  let test ← IO.ofExcept <| renderSpecTest info a.module a.pkg model (← specHash env a.module)
   for (file, body) in [("types_gen.go", renderTypes info a.module a.pkg),
-                       ("api_gen.go", renderAPI info a.module a.pkg)] do
+                       ("api_gen.go", renderAPI info a.module a.pkg),
+                       ("spec_gen_test.go", test)] do
     let path := s!"{a.out}/{file}"
     IO.FS.writeFile path body
     gofmt path
