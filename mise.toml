@@ -1,0 +1,6 @@
+[tools]
+"github:leanprover/elan" = "latest"
+
+[env]
+# elan-init installs the elan proxies (lean, lake) here.
+_.path = ["{{env.HOME}}/.elan/bin"]
