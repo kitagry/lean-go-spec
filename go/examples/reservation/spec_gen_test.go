@@ -68,7 +68,7 @@ func TestSpec(t *testing.T) {
 }
 
 func drawCapacity(t *rapid.T, label string) (Capacity, any, bool) {
-	val := rapid.Uint32Range(0, 20).Draw(t, label+".val")
+	val := uint32(lgs.NearBound(t, label+".val", 20, 1000))
 	v, err := NewCapacity(val)
 	return v, val, err == nil
 }

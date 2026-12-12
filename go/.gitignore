@@ -1,2 +1,4 @@
 reservation/testdata/
 compose/*/testdata/
+# rapid writes a .fail file per failing run (planted-bug runs make many).
+testdata/rapid/

@@ -45,7 +45,19 @@ def renderDraw (info : ServiceInfo) : GoDecl → Except String String
   | .entity _ name _ fields rules => do
     let mut out := s!"func draw{name}(t *rapid.T, label string) ({name}, any, bool) \{\n"
     for f in fields do
-      out := out ++ s!"\t{testLocal f.lean} := {← drawPrim f.ty (drawBound f.lean rules) s!"label+\".{f.lean}\""}\n"
+      let label := s!"label+\".{f.lean}\""
+      let hi := drawBound f.lean rules
+      -- `bound + 1` has to fit the Go type, or it wraps to 0 and the edge is never drawn.
+      let width : Option Nat := match f.ty with
+        | .prim "uint32" => some (2 ^ 32)
+        | .prim "uint64" => some (2 ^ 64)
+        | _ => none
+      let draw ← match width, edgeBound f.lean rules with
+        | some w, some b =>
+          if b + 1 < w then pure s!"{f.ty.render}(lgs.NearBound(t, {label}, {hi}, {b}))"
+          else drawPrim f.ty hi label
+        | _, _ => drawPrim f.ty hi label
+      out := out ++ s!"\t{testLocal f.lean} := {draw}\n"
     let args := ", ".intercalate (fields.map (testLocal ·.lean)).toList
     let raw := if fields.size == 1 then testLocal fields[0]!.lean
       else "map[string]any{" ++ ", ".intercalate (fields.map fun f =>
@@ -107,7 +119,9 @@ def renderSpecTest (info : ServiceInfo) (src : Name) (pkg : String) (model : Mod
       "\t\tm.Reset(t, configRaw)\n\t\th := newTestHandler(config)\n"
   | some ty => throw s!"no generator for the config type {ty.render}"
   | none => out := out ++ "\t\tm.Reset(t, nil)\n\t\th := newTestHandler()\n"
-  out := out ++ "\t\tvar refs lgs.Refs\n\t\tt.Repeat(map[string]func(*rapid.T){\n"
+  let usesRefs := info.ops.any (·.args.any (·.ref.isSome))
+  if usesRefs then out := out ++ "\t\tvar refs lgs.Refs\n"
+  out := out ++ "\t\tt.Repeat(map[string]func(*rapid.T){\n"
   for op in info.ops do
     out := out ++ s!"\t\t\t{goString op.ctor.getString!}: func(t *rapid.T) \{\n"
     let mut oks := #[]
@@ -136,7 +150,8 @@ def renderSpecTest (info : ServiceInfo) (src : Name) (pkg : String) (model : Mod
       out := out ++ s!"\t\t\t\tgot, err := {call}\n\t\t\t\tlgs.Check[{info.error}](t, m, op, got, err)\n"
       if let .named n := r then
         if let some (.id target _) := findDecl info n then
-          out := out ++ s!"\t\t\t\tif err == nil \{\n\t\t\t\t\trefs.Seen({goString target.toString}, uint32(got))\n\t\t\t\t}\n"
+          if usesRefs then
+            out := out ++ s!"\t\t\t\tif err == nil \{\n\t\t\t\t\trefs.Seen({goString target.toString}, uint32(got))\n\t\t\t\t}\n"
     out := out ++ "\t\t\t},\n"
   out := out ++ "\t\t})\n\t})\n}\n\n"
   let argTys := info.ops.foldl (init := info.config.toArray) fun acc op =>

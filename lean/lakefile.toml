@@ -1,5 +1,5 @@
 name = "reservation"
-defaultTargets = ["refmodel", "paymodel", "composemodel", "LeanGoSpecTest", "Examples", "lean-go-spec", "reservation-model", "fixture-model"]
+defaultTargets = ["refmodel", "paymodel", "composemodel", "LeanGoSpecTest", "Examples", "lean-go-spec", "reservation-model", "fixture-model", "payment-model"]
 
 [[require]]
 name = "plausible"
@@ -69,3 +69,7 @@ root = "LeanGoSpecTest.FixtureMain"
 [[lean_exe]]
 name = "reservation-hunt"
 root = "Examples.ReservationHunt"
+
+[[lean_exe]]
+name = "payment-model"
+root = "Examples.PaymentMain"

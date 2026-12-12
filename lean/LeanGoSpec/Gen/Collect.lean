@@ -132,6 +132,14 @@ def drawBound (f : Name) (rules : Array GoRule) : Nat :=
   | some b => min (b + 1) 20
   | none => 20
 
+/-- A value bound past the small range a generator draws from (`drawBound`).
+The generators also draw it, and one past it, now and then, so its rule is
+tested too (`Amount ≤ 100` would never be otherwise). -/
+def edgeBound (f : Name) (rules : Array GoRule) : Option Nat :=
+  match upperBound f rules with
+  | some b => if b + 1 > 20 then some b else none
+  | none => none
+
 def natTy (bound : Option Nat) : GoTy :=
   match bound with
   | some n => if n < 2 ^ 32 then .prim "uint32" else .prim "uint64"

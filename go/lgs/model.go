@@ -142,3 +142,14 @@ func (r *Refs) Seen(table string, id uint32) {
 func (r *Refs) Draw(t *rapid.T, table, label string) uint32 {
 	return rapid.Uint32Range(0, r.n[table]).Draw(t, label)
 }
+
+// NearBound draws from 0..small, and one time in ten bound or bound+1, so a
+// rule whose bound lies past the small range is tested too.
+func NearBound(t *rapid.T, label string, small, bound uint64) uint64 {
+	// rapid shrinks a draw toward 0, so 0 must pick the small range; otherwise a
+	// shrunk counterexample drifts to the bound (a capacity of 1000, say).
+	if rapid.IntRange(0, 9).Draw(t, label+".edge") == 9 {
+		return bound + rapid.Uint64Range(0, 1).Draw(t, label)
+	}
+	return rapid.Uint64Range(0, small).Draw(t, label)
+}

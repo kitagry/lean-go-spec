@@ -55,6 +55,24 @@ def contains (s sub : String) : Bool := (s.splitOn sub).length > 1
 
 #guard drawBound `s #[{ field := `s, text := "", expr := .cmp "≤" (.strLen (.var `s)) (.nat 5) }] == 6
 
+-- A bound inside the small range needs no edge draw; one past it does.
+#guard edgeBound `v #[{ field := `v, text := "", expr := .cmp "≤" (.var `v) (.nat 19) }] == none
+#guard edgeBound `v #[{ field := `v, text := "", expr := .cmp "≤" (.var `v) (.nat 20) }] == some 20
+#guard edgeBound `v #[{ field := `v, text := "", expr := .cmp "<" (.var `v) (.nat 1000) }] == some 999
+
+def edgeEntity (bound : Nat) (ty : String) : GoDecl :=
+  .entity `E "E" none #[{ lean := `x, go := "x", ty := .prim ty }]
+    #[{ field := `x, text := "", expr := .cmp "≤" (.var `x) (.nat bound) }]
+
+def renderEdge (bound : Nat) (ty : String) : String :=
+  match renderDraw default (edgeEntity bound ty) with
+  | .ok s => s
+  | .error e => e
+
+#guard contains (renderEdge 100 "uint32") "x := uint32(lgs.NearBound(t, label+\".x\", 20, 100))"
+-- `bound + 1` would wrap to 0 in uint32, so the edge draw is left out.
+#guard contains (renderEdge (2 ^ 32 - 1) "uint32") "rapid.Uint32Range(0, 20)"
+
 #guard_msgs (drop info) in
 run_meta do
   let info ← collectService ``shadow
@@ -63,6 +81,8 @@ run_meta do
   for s in ["m_, m_Raw, m_OK := drawSmall", "op_, op_Raw, op_OK := drawSmall",
             "got_ := rapid.Bool()", "h.Put(ctx, m_, op_, got_)", "v_ := rapid.Uint32Range(0, 4)"] do
     unless contains out s do throwError "shadow: no `{s}` in\n{out}"
+  -- No operation takes a Ref, so a declared `refs` would be unused and fail to compile.
+  if contains out "refs" then throwError "shadow: declares refs without a Ref argument\n{out}"
   let info ← collectService ``refField
   match renderSpecTest info `SpecTestTest "p" { exe := "x", env := "X" } "h" with
   | .ok _ => throwError "refField: rendered a drawer that calls an undefined drawRowID"

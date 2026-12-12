@@ -39,6 +39,10 @@ def genNatUpTo (hi : Nat) : Gen Nat := return (← Gen.choose Nat 0 hi (Nat.zero
 
 def genRef : Gen (Ref α) := return ⟨← genNatUpTo refRange⟩
 
+/-- `0..small`, and one time in ten `bound` or `bound + 1`: see `Gen.edgeBound`. -/
+def genNatNear (small bound : Nat) : Gen Nat := do
+  if (← genNatUpTo 9) == 0 then return bound + (← genNatUpTo 1) else genNatUpTo small
+
 /-- Draws until the entity's rules accept the value. -/
 def genValid (draw : Gen (Except String α)) : Gen α := go 50
 where
@@ -183,11 +187,12 @@ open Elab Command Term Meta Gen
 
 /-- The `Gen` term for a field of type `ty`; `hi` is how far an entity's `Nat`
 field is drawn. Any other `Nat` comes from `HuntGen Nat` (`0..smallNat`). -/
-def fieldGen (ty : Expr) (hi : Option Nat) : TermElabM Term := do
-  match ty.getAppFnArgs, hi with
-  | (``Ref, #[_]), _ => `(LeanGoSpec.Hunt.genRef)
-  | (``Nat, #[]), some hi => `(LeanGoSpec.Hunt.genNatUpTo $(quote hi))
-  | _, _ => `(LeanGoSpec.Hunt.HuntGen.gen)
+def fieldGen (ty : Expr) (hi : Option Nat) (edge : Option Nat := none) : TermElabM Term := do
+  match ty.getAppFnArgs, hi, edge with
+  | (``Ref, #[_]), _, _ => `(LeanGoSpec.Hunt.genRef)
+  | (``Nat, #[]), some hi, some b => `(LeanGoSpec.Hunt.genNatNear $(quote hi) $(quote b))
+  | (``Nat, #[]), some hi, none => `(LeanGoSpec.Hunt.genNatUpTo $(quote hi))
+  | _, _, _ => `(LeanGoSpec.Hunt.HuntGen.gen)
 
 def fieldMap (f : Ident) (ty : Expr) (x : Term) : TermElabM Term := do
   match ty.getAppFnArgs with
@@ -214,7 +219,9 @@ def mkHuntGenInstance (n : Name) : TermElabM Command := do
     let isEntity ← LeanGoSpec.Derive.isEntity n
     let vars : Array Ident := data.map fun (fld, _) => mkIdent (Name.mkSimple s!"f_{fld}")
     let gens ← data.mapM fun (fld, ty) => do
-      fieldGen ty (if isEntity then some (LeanGoSpec.Gen.drawBound fld rules) else none)
+      if isEntity then
+        fieldGen ty (some (LeanGoSpec.Gen.drawBound fld rules)) (LeanGoSpec.Gen.edgeBound fld rules)
+      else fieldGen ty none
     if isEntity then
       let validate := mkIdent (n ++ `validate)
       `(instance : LeanGoSpec.Hunt.HuntGen $tyId where

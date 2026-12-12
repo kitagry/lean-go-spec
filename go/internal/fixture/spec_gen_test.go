@@ -23,7 +23,6 @@ func TestSpec(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		m.Reset(t, nil)
 		h := newTestHandler()
-		var refs lgs.Refs
 		t.Repeat(map[string]func(*rapid.T){
 			"put": func(t *rapid.T) {
 				name, nameRaw, nameOK := drawName(t, "name")
@@ -35,9 +34,6 @@ func TestSpec(t *testing.T) {
 				}
 				got, err := h.Put(ctx, name, window)
 				lgs.Check[Err](t, m, op, got, err)
-				if err == nil {
-					refs.Seen("Fixture.Item", uint32(got))
-				}
 			},
 			"list": func(t *rapid.T) {
 				op := lgs.Op("list")
@@ -56,7 +52,7 @@ func drawName(t *rapid.T, label string) (Name, any, bool) {
 
 func drawWindow(t *rapid.T, label string) (Window, any, bool) {
 	lo := rapid.Uint64Range(0, 20).Draw(t, label+".lo")
-	hi := rapid.Uint64Range(0, 20).Draw(t, label+".hi")
+	hi := uint64(lgs.NearBound(t, label+".hi", 20, 99))
 	v, err := NewWindow(lo, hi)
 	return v, map[string]any{"lo": lo, "hi": hi}, err == nil
 }

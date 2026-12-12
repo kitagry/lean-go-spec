@@ -1,4 +1,5 @@
 import Examples.ReservationHoles
+import Examples.Payment
 import LeanGoSpec.Hunt
 
 open LeanGoSpec LeanGoSpec.Hunt Examples.Reservation
@@ -26,5 +27,12 @@ def found (svc : Service) (g : svc.Gens) (inv : String) (seed : Nat) : Bool :=
     ((Holes.service {}).invariants.filter (·.name == "I3 refundAtMostOnce")) 1000 1 with
   | some (sc, _) => sc.ops.length ≤ 5
   | none => false
+
+-- A plain structure argument (the payment key) gets a generator too, and the
+-- payment spec keeps its ledger free of duplicate keys.
+derive_hunt_gens Examples.Payment.service
+
+#guard (huntSeed Examples.Payment.service (hunt_gens% Examples.Payment.service)
+  Examples.Payment.service.invariants 1000 1).isNone
 
 end HuntTest
