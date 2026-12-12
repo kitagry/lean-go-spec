@@ -1,0 +1,327 @@
+import Plausible
+import LeanGoSpec.Core
+import LeanGoSpec.Prop
+import LeanGoSpec.Derive
+import LeanGoSpec.Gen.Collect
+
+/-!
+Hunting for holes in a spec: random scenarios (a config and a list of
+operations) run through the model, checking every invariant after every step.
+
+The generators come from the spec, as phase 0 found they must (`deriving
+Arbitrary` alone finds the deep holes 0 times in 10000):
+- an entity's `Nat` field is drawn from `0..min(bound + 1, 20)` until the
+  entity's rules accept it,
+- a `Ref α` from `0..refRange` (existing rows and a few that do not exist),
+- any other `Nat` from `0..smallNat`.
+`derive_hunt_gens svc` defines these generators for every type the service's
+operations and config reach; `#hunt svc` runs them and prints the shrunk
+counterexample and the invariant it breaks.
+
+The loop and the shrinking are our own rather than Plausible's `Testable`, so
+the output names the broken invariant and shrinking can renumber references
+when it drops the operation that created a row.
+-/
+
+namespace LeanGoSpec.Hunt
+
+open Plausible Lean
+
+def refRange : Nat := 3
+def smallNat : Nat := 3
+
+class HuntGen (α : Type) where
+  gen : Gen α
+  /-- Rewrites every `Ref` inside a value; shrinking renumbers with it. -/
+  mapRefs : (Nat → Nat) → α → α := fun _ a => a
+
+def genNatUpTo (hi : Nat) : Gen Nat := return (← Gen.choose Nat 0 hi (Nat.zero_le _)).val
+
+def genRef : Gen (Ref α) := return ⟨← genNatUpTo refRange⟩
+
+/-- Draws until the entity's rules accept the value. -/
+def genValid (draw : Gen (Except String α)) : Gen α := go 50
+where
+  go : Nat → Gen α
+    | 0 => throw (.genError "no value satisfied the entity's rules")
+    | n + 1 => do
+      match ← draw with
+      | .ok a => return a
+      | .error _ => go n
+
+def genElement (xs : Array α) (h : 0 < xs.size) : Gen α := do
+  let i ← Gen.choose Nat 0 (xs.size - 1) (Nat.zero_le _)
+  return xs[i.val]'(by have := i.property.2; omega)
+
+instance : HuntGen Nat := ⟨genNatUpTo smallNat, fun _ n => n⟩
+instance : HuntGen Int := ⟨return Int.ofNat (← genNatUpTo (2 * smallNat)) - smallNat, fun _ n => n⟩
+instance : HuntGen Bool := ⟨return (← genNatUpTo 1) == 1, fun _ b => b⟩
+instance : HuntGen String := ⟨genElement #["", "a", "あ"] (by decide), fun _ s => s⟩
+instance : HuntGen Unit := ⟨return (), fun _ u => u⟩
+
+instance [HuntGen α] : HuntGen (List α) where
+  gen := do (List.range (← genNatUpTo 2)).mapM fun _ => HuntGen.gen
+  mapRefs f xs := xs.map (HuntGen.mapRefs f)
+
+instance [HuntGen α] : HuntGen (Option α) where
+  gen := do if (← genNatUpTo 1) == 0 then return none else some <$> HuntGen.gen
+  mapRefs f o := o.map (HuntGen.mapRefs f)
+
+/-! ## Scenarios -/
+
+structure Scenario (svc : Service) where
+  config : svc.Config
+  ops : List svc.Op
+
+/-- The generators of a service's config and operations. `hunt_gens% svc`
+builds them. Indexed by the types, not the service, so a variant of a spec
+(holes opened, say) shares the generators of the spec. -/
+structure Gens (Config Op : Type) where
+  config : HuntGen Config
+  op : HuntGen Op
+
+abbrev _root_.LeanGoSpec.Service.Gens (svc : Service) := Hunt.Gens svc.Config svc.Op
+
+def genScenario {svc : Service} (g : svc.Gens) : Gen (Scenario svc) :=
+  return ⟨← g.config.gen, ← Gen.listOf g.op.gen⟩
+
+structure Violation where
+  inv : String
+  /-- How many operations ran before it broke (0: the initial state). -/
+  after : Nat
+  deriving Repr, BEq
+
+/-- The first invariant of `invs` to break along the scenario. -/
+def check (svc : Service) (invs : List (Inv svc.State)) (sc : Scenario svc) : Option Violation :=
+  go (svc.init sc.config) 0 sc.ops
+where
+  broken (s : svc.State) (i : Nat) : Option Violation :=
+    (invs.find? (!·.holds s)).map fun iv => ⟨iv.name, i⟩
+  go (s : svc.State) (i : Nat) : List svc.Op → Option Violation
+    | [] => broken s i
+    | op :: rest =>
+      match broken s i with
+      | some v => some v
+      | none =>
+        let s' := match svc.step s op with
+          | .ok (s', _) => s'
+          | .error _ => s
+        go s' (i + 1) rest
+
+/-- Smaller scenarios to try: drop one operation, and also renumber the
+references after it (`n > c` becomes `n - 1`), which is what dropping the
+create of row `c` needs. References never exceed `refRange`, so `c = refRange`
+would renumber nothing. -/
+def candidates {svc : Service} (g : svc.Gens) (sc : Scenario svc) : Array (Scenario svc) := Id.run do
+  let mut out := #[]
+  for i in (List.range sc.ops.length).reverse do
+    let before := sc.ops.take i
+    let after := sc.ops.drop (i + 1)
+    out := out.push ⟨sc.config, before ++ after⟩
+    for c in List.range refRange do
+      let dec := fun n => if n > c then n - 1 else n
+      out := out.push ⟨sc.config, before ++ after.map (g.op.mapRefs dec)⟩
+  return out
+
+/-- Greedy shrinking that keeps the same invariant broken. Only that invariant
+is checked: with all of `invs`, a candidate where another one breaks first
+would be rejected even though this one breaks too. -/
+partial def shrink (svc : Service) (g : svc.Gens) (invs : List (Inv svc.State))
+    (sc : Scenario svc) (v : Violation) : Scenario svc × Violation :=
+  let sc := { sc with ops := sc.ops.take v.after }
+  let target := invs.filter (·.name == v.inv)
+  match (candidates g sc).findSome? fun c => (check svc target c).map (c, ·) with
+  | some (c, v') => shrink svc g target c v'
+  | none => (sc, v)
+
+/-- One seed: `cases` scenarios with sizes growing from 0 to 99 as Plausible's
+`checkIO` does. The first violation, shrunk. -/
+def huntSeed (svc : Service) (g : svc.Gens) (invs : List (Inv svc.State)) (cases seed : Nat) :
+    Option (Scenario svc × Violation) := Id.run do
+  let mut rng := mkStdGen seed
+  for i in [0:cases] do
+    let size := i * 100 / cases
+    match ReaderT.run (StateT.run (genScenario g) (ULift.up rng)) (ULift.up size) with
+    -- A failed draw hands back no generator; without a fresh one every later
+    -- case would redraw the same failing config.
+    | .error _ => rng := (RandomGen.split rng).2; continue
+    | .ok (sc, ⟨rng'⟩) =>
+      rng := rng'
+      if let some v := check svc invs sc then
+        return some (shrink svc g invs sc v)
+  return none
+
+/-! ## Printing -/
+
+def fmtJson : Json → String
+  | .str s => s
+  | .obj kvs =>
+    let tag := match kvs.get? "$tag" with
+      | some (.str t) => t
+      | _ => ""
+    let args := kvs.toList.filter (·.1 != "$tag") |>.map fun (k, v) => s!"{k}={v.compress}"
+    " ".intercalate (tag :: args) |>.trimAscii.toString
+  | j => j.compress
+
+def report (svc : Service) (sc : Scenario svc) (v : Violation) : String :=
+  let _ := svc.configApi
+  let _ := svc.opApi
+  let ops := sc.ops.map fun op => fmtJson (Api.enc op)
+  s!"{v.inv} breaks after {v.after} operation(s)\n  config: {(Api.enc sc.config).compress}\n" ++
+    String.join (ops.map (s!"  {·}\n"))
+
+def huntText (svc : Service) (g : svc.Gens) (cases : Nat) : String :=
+  match huntSeed svc g svc.invariants cases 1 with
+  | some (sc, v) => report svc sc v
+  | none => s!"no invariant broke in {cases} scenarios"
+
+/-! ## Deriving the generators -/
+
+section Derive
+
+open Elab Command Term Meta Gen
+
+/-- The `Gen` term for a field of type `ty`; `hi` is how far an entity's `Nat`
+field is drawn. Any other `Nat` comes from `HuntGen Nat` (`0..smallNat`). -/
+def fieldGen (ty : Expr) (hi : Option Nat) : TermElabM Term := do
+  match ty.getAppFnArgs, hi with
+  | (``Ref, #[_]), _ => `(LeanGoSpec.Hunt.genRef)
+  | (``Nat, #[]), some hi => `(LeanGoSpec.Hunt.genNatUpTo $(quote hi))
+  | _, _ => `(LeanGoSpec.Hunt.HuntGen.gen)
+
+def fieldMap (f : Ident) (ty : Expr) (x : Term) : TermElabM Term := do
+  match ty.getAppFnArgs with
+  | (``Ref, #[_]) => `(⟨$f ($x).idx⟩)
+  | _ => `(LeanGoSpec.Hunt.HuntGen.mapRefs $f $x)
+
+def mkHuntGenInstance (n : Name) : TermElabM Command := do
+  let env ← getEnv
+  let tyId := mkIdent n
+  let f := mkIdent `f
+  let x := mkIdent `x
+  if isStructure env n then
+    let ctor := getStructureCtor env n
+    let (data, rules) ← forallTelescopeReducing ctor.type fun xs _ => do
+      let mut data := #[]
+      let mut rules := #[]
+      for x in xs do
+        let d ← x.fvarId!.getDecl
+        if ← isProp d.type then
+          if let .ok p ← PExpr.parse d.type then
+            rules := rules.push { field := d.userName, text := "", expr := p : LeanGoSpec.Gen.GoRule }
+        else data := data.push (d.userName, d.type)
+      return (data, rules)
+    let isEntity ← LeanGoSpec.Derive.isEntity n
+    let vars : Array Ident := data.map fun (fld, _) => mkIdent (Name.mkSimple s!"f_{fld}")
+    let gens ← data.mapM fun (fld, ty) => do
+      fieldGen ty (if isEntity then some (LeanGoSpec.Gen.drawBound fld rules) else none)
+    if isEntity then
+      let validate := mkIdent (n ++ `validate)
+      `(instance : LeanGoSpec.Hunt.HuntGen $tyId where
+          gen := LeanGoSpec.Hunt.genValid do
+            $[let $vars:ident ← $gens:term]*
+            return $validate $vars*)
+    else
+      let maps ← data.mapM fun (fld, ty) => do fieldMap f ty (← `($x.$(mkIdent fld)))
+      let fields := data.map fun (fld, _) => mkIdent fld
+      `(instance : LeanGoSpec.Hunt.HuntGen $tyId where
+          gen := do
+            $[let $vars:ident ← $gens:term]*
+            return { $[$fields:ident := $vars],* }
+          mapRefs := fun $f $x => { $[$fields:ident := $maps],* })
+  else
+    let ind ← getConstInfoInduct n
+    let alts ← ind.ctors.toArray.mapM fun c => do
+      let info ← getConstInfoCtor c
+      forallTelescopeReducing info.type fun xs _ => do
+        let args ← xs.mapM fun x => do
+          let d ← x.fvarId!.getDecl
+          return ((mkIdent (Name.mkSimple s!"a_{d.userName}") : Ident), d.type)
+        let gens ← args.mapM fun (_, ty) => fieldGen ty none
+        let vars : Array Ident := args.map (·.1)
+        let gen ← `(do
+          $[let $vars:ident ← $gens:term]*
+          return $(mkIdent c):ident $vars*)
+        let maps ← args.mapM fun (v, ty) => fieldMap f ty v
+        let alt ← `(Lean.Parser.Term.matchAltExpr| | @$(mkIdent c):ident $vars:ident* =>
+          @$(mkIdent c):ident $maps*)
+        return (gen, alt)
+    let gens := alts.map (·.1)
+    let mapAlts := alts.map (·.2)
+    `(instance : LeanGoSpec.Hunt.HuntGen $tyId where
+        gen := do
+          let gs : Array (Plausible.Gen $tyId) := #[$[$gens],*]
+          let i ← LeanGoSpec.Hunt.genNatUpTo (gs.size - 1)
+          gs[i]!
+        mapRefs := fun $f $x => match $x:ident with $mapAlts:matchAlt*)
+
+/-- The named types reached from `tys`, dependencies first. -/
+partial def reachable (tys : Array Expr) : MetaM (Array Name) := do
+  let mut out := #[]
+  for ty in tys do out ← go ty [] out
+  return out
+where
+  /-- `path`: the types being visited, so a recursive type is an error instead of a loop. -/
+  go (ty : Expr) (path : List Name) (acc : Array Name) : MetaM (Array Name) := do
+    match ty.getAppFnArgs with
+    | (``Ref, _) | (``Nat, _) | (``Int, _) | (``String, _) | (``Bool, _) | (``PUnit, _)
+    | (``Unit, _) => return acc
+    | (``List, #[a]) | (``Option, #[a]) => go a path acc
+    | (n, #[]) =>
+      if acc.contains n then return acc
+      if path.contains n then throwError "derive_hunt_gens: {n} is recursive"
+      let some (.inductInfo ind) := (← getEnv).find? n | throwError "derive_hunt_gens: {n}"
+      let mut acc := acc
+      for c in ind.ctors do
+        let info ← getConstInfoCtor c
+        let argTys ← forallTelescopeReducing info.type fun xs _ =>
+          xs.filterMapM fun x => do
+            let t ← inferType x
+            return if ← isProp t then none else some t
+        for t in argTys do acc ← go t (n :: path) acc
+      return acc.push n
+    | _ => throwError "derive_hunt_gens: no generator for {ty}"
+
+def serviceTypes (svc : Name) : MetaM (Expr × Expr) := do
+  let field (f : Name) := whnfD (mkApp (Lean.mkConst f) (Lean.mkConst svc))
+  return (← field ``Service.Config, ← field ``Service.Op)
+
+/-- `derive_hunt_gens svc`: generators for every type `svc`'s config and operations reach. -/
+elab "derive_hunt_gens " svc:ident : command => do
+  let names ← liftTermElabM do
+    let (config, op) ← serviceTypes svc.getId
+    reachable #[config, op]
+  for n in names do
+    unless ← liftTermElabM (do
+        return (← synthInstance? (mkApp (Lean.mkConst ``HuntGen) (Lean.mkConst n))).isSome) do
+      elabCommand (← liftTermElabM (mkHuntGenInstance n))
+
+/-- `hunt_gens% svc : svc.Gens`, from the instances `derive_hunt_gens` made. -/
+elab "hunt_gens% " svc:ident : term => do
+  let (config, op) ← serviceTypes svc.getId
+  let inst (ty : Expr) := synthInstance (mkApp (Lean.mkConst ``HuntGen) ty)
+  return mkApp4 (Lean.mkConst ``Gens.mk) config op (← inst config) (← inst op)
+
+end Derive
+
+end LeanGoSpec.Hunt
+
+namespace LeanGoSpec.Hunt
+
+open Lean Elab Command
+
+/-- `#hunt svc [with gens] [cases n]`: run `n` (1000) scenarios and print the
+shrunk counterexample of the first invariant that breaks. -/
+syntax "#hunt " term (" with " term)? (&" cases " num)? : command
+
+macro_rules
+  | `(#hunt $svc $[with $g]? $[cases $n]?) => do
+    let g ← match g with
+      | some g => pure g
+      | none => match svc with
+        | `($id:ident) => `(hunt_gens% $id)
+        | _ => Macro.throwError "#hunt: give the generators with `with` for a service that is not a constant"
+    let n := n.getD (Syntax.mkNumLit "1000")
+    `(#eval IO.println (LeanGoSpec.Hunt.huntText $svc $g $n))
+
+end LeanGoSpec.Hunt

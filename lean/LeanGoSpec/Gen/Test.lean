@@ -31,16 +31,6 @@ def testLocal (n : Name) : String :=
   let s := goParam n
   if testNames.contains s then s ++ "_" else s
 
-/-- How far to draw field `f`: one past the bound the rules put on its value or,
-for a string, its length, so the invalid side is drawn too. -/
-def drawBound (f : Name) (rules : Array GoRule) : Nat :=
-  let byLen := rules.map fun r => match r.expr with
-    | .cmp op (.strLen (.var v)) b => { r with expr := .cmp op (.var v) b }
-    | _ => r
-  match upperBound f byLen with
-  | some b => min (b + 1) 20
-  | none => 20
-
 def drawPrim (ty : GoTy) (hi : Nat) (label : String) : Except String String :=
   match ty with
   | .prim "uint32" => .ok s!"rapid.Uint32Range(0, {hi}).Draw(t, {label})"

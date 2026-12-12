@@ -113,3 +113,57 @@ go test ./...
 - CLI は空行に返事をしない (Go の `lgs` は空行を送らない)
 - `go/lgs/proc.go` と compose の `go/compose/internal/leanproc` は同じコードの写し。compose は手書きの見本として残しているので触っていない
 - structure の引数の中の `Ref` は生成器が作れないので、codegen がエラーにする
+
+## M4: Lean 側の穴探しの生成器 (部品 h)
+
+### 作ったもの
+- `lean/LeanGoSpec/Hunt.lean` (仕様のライブラリとは別。Plausible に依存するのはここだけ)
+  - `derive_hunt_gens svc`: service の config と操作から届く型ごとに、生成器 (`HuntGen`) を作る。値の定義域は Go の rapid と同じ規則 (`drawBound` を共有): エンティティの `Nat` は `0..min(上限 + 1, 20)` で、規則を満たすまで引き直す。`Ref α` は `0..3`。それ以外の `Nat` は `0..3`
+  - `HuntGen.mapRefs`: 値の中の `Ref` を書き換える。縮めで使う
+  - シナリオ (config + 操作の列) を 1 つの値として作る (Phase 0 の学び)。列の長さは Plausible の `checkIO` と同じく、ケース番号に比例して大きくする
+  - 実行と縮めは自前。Plausible の `Testable` を使わないので、`NamedBinder` などの手間が無く、**破れた不変条件の名前が出る**
+  - 縮め: 操作を 1 つずつ消す。そのとき、後ろの操作の参照を詰めた (`n > c` を `n - 1` にした) 候補も試す。Phase 0 で縮めが止まった「前の `create` を消すと後ろの id がずれる」問題への対策
+  - `#hunt svc [with gens] [cases n]`: 結果を表示する
+- `lean/Examples/ReservationHoles.lean`: 例 1 に Phase 0 の穴 H1〜H3 をフラグで開けた版 (`{ Reservation.service with step := step hs }`)
+- `lean/Examples/ReservationHunt.lean` (`lake build reservation-hunt && .lake/build/bin/reservation-hunt`): 検出率の表
+
+利用者が書くのは 2 行:
+```lean
+derive_hunt_gens Examples.Reservation.service
+#hunt Examples.Reservation.service
+```
+出力 (H3 だけ開けた版):
+```
+I2 refundOnlyPaid breaks after 5 operation(s)
+  config: 7
+  create seats=5
+  confirm id=0
+  refund id=0
+  confirm id=0
+  refund id=0
+```
+
+### 検出率の再現
+50 シードのうち反例が見つかった数 (括弧内は 1 シードあたりの ms)。Phase 0 の tuned は手書きの生成器 (30 行)、Phase 1 は仕様から作った生成器。
+
+| 開いている穴 | 不変条件 | Phase 0 tuned 100 | Phase 0 tuned 1000 | Phase 1 100 | Phase 1 1000 |
+|---|---|---|---|---|---|
+| H1+H2+H3 | I1 | 50 | 50 | 50 (0) | 50 (0) |
+| H1+H2+H3 | I2 | 50 | 50 | 50 (0) | 50 (0) |
+| H1+H2+H3 | I3 | 50 | 50 | 50 (0) | 50 (0) |
+| H1+H2+H3 | I4 | 50 | 50 | 50 (0) | 50 (0) |
+| H1 のみ | I4 | 50 | 50 | 50 (0) | 50 (0) |
+| H2 のみ | I2 | 50 | 50 | 50 (0) | 50 (0) |
+| H3 のみ | I1 | 42 | 50 | 43 (1) | 50 (2) |
+| H3 のみ | I2 | 50 | 50 | 50 (1) | 50 (1) |
+| H3 のみ | I3 | 50 | 50 | 50 (1) | 50 (1) |
+| 直した版 | I1〜I4 | 0 | 0 | 0 | 0 |
+
+- **手書きの tuned 生成器と同じ検出率を、仕様から作った生成器で再現できた**。表全体で 1.6 秒
+- 縮めは、Phase 0 で `create, create, confirm 1, cancel 1` のように止まっていたものが、参照を詰める候補で最短まで縮む (`LeanGoSpecTest/Hunt.lean` に、H3 の反例が 5 操作以下になるテストを置いた)
+- config (定員) は縮めない。上の出力の `config: 7` は、もっと小さくても反例になる
+
+### 残した制約 (コードレビューの指摘のうち直していないもの)
+- エンティティの中の `Ref` は縮めで詰めない (エンティティの規則がそのフィールドに依存すると、書き換えた値が規則を破りうる)
+- Prop の引数を持つ構築子 (`| mk (n : Nat) (h : n < 5)`) には生成器を作れない。エンティティにすれば作れる
+- config の生成が毎回失敗する (規則を満たす値が `0..20` に無い) と、何も試さずに「破れなかった」と出る

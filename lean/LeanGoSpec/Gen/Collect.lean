@@ -122,6 +122,16 @@ def upperBound (f : Name) (rules : Array GoRule) : Option Nat :=
     | .cmp "<" (.var v) (.nat n) | .cmp "<" (.var v) (.const _ n) => if v == f then some (n - 1) else none
     | _ => none
 
+/-- How far to draw field `f`: one past the bound the rules put on its value or,
+for a string, its length, so the invalid side is drawn too. -/
+def drawBound (f : Name) (rules : Array GoRule) : Nat :=
+  let byLen := rules.map fun r => match r.expr with
+    | .cmp op (.strLen (.var v)) b => { r with expr := .cmp op (.var v) b }
+    | _ => r
+  match upperBound f byLen with
+  | some b => min (b + 1) 20
+  | none => 20
+
 def natTy (bound : Option Nat) : GoTy :=
   match bound with
   | some n => if n < 2 ^ 32 then .prim "uint32" else .prim "uint64"

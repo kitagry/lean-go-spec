@@ -65,3 +65,7 @@ root = "Examples.ReservationMain"
 [[lean_exe]]
 name = "fixture-model"
 root = "LeanGoSpecTest.FixtureMain"
+
+[[lean_exe]]
+name = "reservation-hunt"
+root = "Examples.ReservationHunt"
