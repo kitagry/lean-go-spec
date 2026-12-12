@@ -86,7 +86,12 @@ structure Holes where
   every confirm makes a fresh key. A confirm redone after the restart charges again. -/
   b : Bool := false
 
-def send (h : Holes) (s : State) : (op : Op) →
+/-- It calls one service: the payment service. -/
+abbrev Callees : List Sig := [Payment.service.sig]
+
+def pay (outs : List Payment.Op) : List (Out Callees) := outs.map (Out.to Payment.service)
+
+def sendPay (h : Holes) (s : State) : (op : Op) →
     Except ApiError (State × op.Resp × List Payment.Op)
   | .create amount =>
     let (t, id) := s.reservations.insert ⟨amount, .pending, 0⟩
@@ -151,8 +156,10 @@ def restart (h : Holes) (s : State) : State :=
     ⟨⟨s.reservations.rows.map fun r => if r.status = .paying then { r with status := .pending } else r⟩⟩
   else s
 
-@[api_service]
-def service : Service where
+def send (h : Holes) (s : State) (op : Op) : Except ApiError (State × op.Resp × List (Out Callees)) :=
+  (sendPay h s op).map fun (s, r, outs) => (s, r, pay outs)
+
+def withHoles (h : Holes) : CallingService where
   name := "reservation"
   Config := Unit
   State := State
@@ -160,12 +167,13 @@ def service : Service where
   Op := Op
   Resp := Op.Resp
   Error := ApiError
-  step := dropSends (send {})
-
-def calls (h : Holes := {}) : Calls service Payment.Op Payment.Op.Resp Payment.ApiError where
+  callees := Callees
   send := send h
-  onReply := onReply
-  onTimeout := onTimeout h
+  links := .cons
+    { onReply := fun s op r => let (s, outs) := onReply s op r; (s, pay outs)
+      onTimeout := fun s op => let (s, outs) := onTimeout h s op; (s, pay outs) } .nil
   restart := restart h
+
+def service : CallingService := withHoles {}
 
 end Examples.Shop.Reservation

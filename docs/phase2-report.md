@@ -74,3 +74,91 @@ Phase 1 の表は全部同じ数字: 予約の穴 H1〜H3 (reservation-hunt の�
 - config は縮めない (Phase 1 と同じ)
 - 決まり 4 の警告 (読む操作が無い Table) は、引数にちょうど `Ref α` がある操作しか見ない。`List (Ref α)` だけで指される Table は警告の対象外 (誤った警告も出ない)
 - `SeenIn` は id の型を reflect の型で見分ける。呼び先の id の型 (`payment.XID`) は `refTables` に入れていない (P3 でサービスをまたぐ id を扱うときに足す)
+
+## P2: 呼び先 2 つの合成 (Lean 側、F1・F2・F7)
+
+### 作ったもの
+- `lean/LeanGoSpec/System.lean` を書き直した
+  - **F2 呼ぶ側を 1 つの宣言で書く**: `CallingService` (`Service` のフィールドに加えて `callees` / `send` / `links` / `restart`)。`Service` は `CallingService.toService` が `step := dropSends send` で作るので、利用者は `dropSends` を書かず、`step` と `send` は食い違えない。Phase 1 の `Calls` は無くなった
+  - **F1 呼び先のリスト (Q1 の案 A)**: 呼ぶ側は呼び先を API (`Sig` = `Op` / `Resp` / `Error`) の並びで宣言する (`callees := [Inventory.service.sig, Payment.service.sig]`)。送る要求の型 `Out callees` はライブラリが作る (呼び先ごとの和型)。値は `Out.to Inventory.service (.reserve k ls)` で作る。返事は呼び先ごとに型の付いた `Link` (`onReply` / `onTimeout`) で受けるので、利用者は `Out` を場合分けしない。`System.callees` は実装 (`Service`) の並びで、型が `Sig` で一致すれば穴を開けた版 (`Inventory.withHoles h`) も入る
+  - **F7 `observe` を消した (Q2)**: `Obs` は `sources` だけから作る。Lean は `sources` の読む操作を JSON の形で組み立て、モデルの状態に対して実行し、答えの JSON から `Api Obs` で `Obs` を decode する。Go のテストと同じ道を通るので、集めるものが食い違わない。`Source` は `caller op` (引数なし) / `callerEach op arg` (行ごと) / `callee name op` (呼び先を名前で指す) の 3 種。`sources` から `Obs` が作れないと、擬似的な不変条件 `sources` が破れる
+- `lean/LeanGoSpec/HuntSystem.lean`: `system_gens% sys` が、呼ぶ側の操作と、呼ぶ側と全部の呼び先の config の生成器を、`derive_hunt_gens` が作った instance から組む (呼び先の config の型は `Callees.Configs` を簡約してから探す)
+- `lean/Examples/Order.lean` (約 230 行): 注文。`place` で引当と課金を同時に送り、片方が失敗したら成功したほうを補償する。脚 (`stock` / `pay`) ごとに `pending / done / rejected / undoing / undone`。`resume` で結果が分からない呼び出しを同じキーで送り直す
+- `lean/Examples/Store.lean` (約 100 行): `Obs` (注文の `list`、在庫の `items` と `holds`、決済の `ledger`)、K1〜K4、穴 H1〜H3、`@[api_system] store`。在庫に全品目を読む `items` を足した (K3 を `Obs` の上で書くため)
+- `lean/Examples/StoreHunt.lean` (`store-hunt [--naive]`): 検出率の表と縮めた反例
+- Phase 1 の shop を新しい書き方に移した。仕様の変更は、`Calls` を `CallingService` に、`observe` を消して `sources` に呼び先の名前を足したところだけ
+
+### 検出率
+50 シードのうち反例が見つかった数 (括弧内は 1 シードあたりの ms)。比べる相手の手書きの見本は無いので、状態を見ずにメッセージを選ぶ素朴な生成器 (call id を `0..5`、方向を半々で選ぶ。重みは同じ) と比べた (`store-hunt --naive`)。
+
+| 穴 | 不変条件 | 仕様から作った生成器 100 / 1000 / 10000 | 素朴な生成器 100 / 1000 / 10000 |
+|---|---|---|---|
+| H1 片方だけ成功 | K1 settledIsConsistent | 50 (8) / 50 (3) / 50 (5) | 50 / 50 / 50 |
+| H1 | K4 noOrphan | 50 / 50 / 50 | 50 / 50 / 50 |
+| H2 補償が二重に走る | K3 stockConserved | **4 (30) / 41 (339) / 50 (458)** | 0 / 0 / 0 |
+| H2 | V1 stockConserved (在庫自身の不変条件) | 4 / 41 / 50 | 0 / 0 / 0 |
+| H3 タイムアウトを失敗とみなす | K1 settledIsConsistent | 50 (28) / 50 (8) / 50 (13) | 34 / 50 / 50 |
+| H3 | K4 noOrphan | 50 / 50 / 50 | 34 / 50 / 50 |
+| H1+H2+H3 | K1 | 50 / 50 / 50 | 50 / 50 / 50 |
+| H1+H2+H3 | K3 | 17 / 49 / 50 | 0 / 0 / 10 |
+| 直した版 | K1〜K4、V1、V2、P1、sources | 0 (12) / 0 (128) / 0 (1288) | 0 / 0 / 0 |
+
+- **H2 は 1000 件で 41/50 で、計画の確かめ方 (1000 件で 50/50) に届かなかった**。10000 件では 50/50。H2 は「品目が足りる注文を置く → 4 通が届いて確定 → 取消 → release が 2 回届く (重複か、タイムアウトの再送)」の 9 イベントが要り、ほかの穴より深い。素朴な生成器は 10000 件でも 0 なので、状態から送信中のメッセージを選ぶ効き目はここで一番大きい
+- 深さを下げる候補 (今回はやっていない): Lean の生成器は `Ref` を状態を見ずに `0..3` から選ぶ (決まり 1)。config で品目が 0〜2 個のときは、明細の多くが存在しない品目を指して `notFound` で引当が失敗する。config で作られた行の数を生成器が知れば、確定まで届く注文が増えるはず (Go 側は F5 で知るようにした)
+- H1 は浅い (存在しない品目で引当が失敗し、課金だけ通る、4 イベント)。素朴な生成器でも見つかる
+- 直した版で誤検知 0 (10000 件)。`sources` から `Obs` が作れないときの擬似不変条件 `sources` も破れない
+
+縮めた反例 (`store-hunt`):
+```
+H1: K1 settledIsConsistent breaks after 4 operation(s)
+  config: [null,[[],[null,null]]]
+  place amount=13 lines=[{"qty":3,"sku":1},{"qty":2,"sku":0}]
+  deliver call=1 dir="req"          課金が通る
+  deliver call=0 dir="req"          品目が無いので引当は notFound
+  deliver call=0 dir="resp"         注文はすぐ failed (課金の返事を待たない)
+
+H2: V1 stockConserved breaks after 9 operation(s)
+  config: [null,[[1,2],[null,null]]]
+  place amount=9 lines=[{"qty":1,"sku":0}]
+  deliver call=0 dir="req"; deliver call=0 dir="resp"; deliver call=1 dir="req"; deliver call=1 dir="resp"
+  cancel id=0
+  dup call=2 dir="req"              release が重複して届く
+  deliver call=2 dir="req"; deliver call=2 dir="req"
+
+H3: K1 settledIsConsistent breaks after 5 operation(s)
+  config: [null,[[2],[null,null]]]
+  place amount=4 lines=[{"qty":3,"sku":0},{"qty":3,"sku":3}]
+  deliver call=0 dir="req"          引当は在庫不足で rejected
+  timeout call=1                    課金のタイムアウトを rejected とみなし、注文は failed
+  deliver call=1 dir="req"          遅れて課金が通る
+  deliver call=0 dir="resp"
+```
+- 3 つとも筋書きどおりの形で、余分なイベントは無い
+- H2 は計画で「在庫と注文の両方の仕様にまたがる穴」としたが、実際には注文の側に穴は要らなかった。ネットワークが release を重複させれば、直した注文でも 2 回届く。冪等でない在庫の release は、呼ぶ側がどう書いても壊れる (P1 の単体の穴探しでも見つかっている)。単体では「release を同じキーで 2 回呼ぶ」が、合成では「取消 + 重複」が筋書きになる
+
+### Phase 1 の shop の回帰
+新しい書き方 (`CallingService`・`sources`) に移した shop の表は、検出率が Phase 1 と全部同じ数字で、縮めた反例も同じだった。
+
+| 穴 | 不変条件 | Phase 1 100 / 1000 / 10000 | Phase 2 100 / 1000 / 10000 |
+|---|---|---|---|
+| (a) | J1 | 50 (2) / 50 (1) / 50 (3) | 50 (23) / 50 (12) / 50 (14) |
+| (a) | J2 | 49 (13) / 50 (8) / 50 (15) | 49 (118) / 50 (57) / 50 (71) |
+| (b) | J1 | 49 (6) / 50 (4) / 50 (8) | 49 (53) / 50 (34) / 50 (38) |
+| (b) | J2 | 50 (1) / 50 (0) / 50 (1) | 50 (11) / 50 (4) / 50 (7) |
+| (c) | J2 | 23 (7) / 50 (8) / 50 (13) | 23 (59) / 50 (63) / 50 (58) |
+| 直した版 | J1〜J3 | 0 / 0 / 0 | 0 (9) / 0 (95) / 0 (946) |
+
+- **1 シードの時間が 5〜10 倍になった**。`Obs` を Lean の関数 (`observe`) で直接作っていたのを、`sources` の読む操作を JSON で組み立てて実行し、答えを decode する形にしたため (F7 の代償)。最初は不変条件ごとに `Obs` を作り直していた。1 歩に 1 回だけ作って `World` に持たせ、直した版の時間を 1/3 にした (10000 件で 1 シード 2953 ms → 946 ms)。表全体は 1 分半 (Phase 1 は数秒)
+- 速くするなら、`sources` の読む操作を JSON を通さずに呼ぶ (読む操作の構築子を elaborate 時に作る) 形が候補
+
+### コードレビュー (`/code-review high --fix`) で直したもの
+- `callerEach` が読む行の上限 (1000) に達したとき、黙って 1000 行の `Obs` を作っていた。上限に達したら `sources` の擬似不変条件が破れるようにした
+- 呼ぶ側の読む操作と呼び先の読む操作で、decode → step → encode の同じコードが 2 か所にあった。`Service.query` にまとめた
+- 呼ぶ側のテストの `refTables` に呼び先の id の型 (`inventory.ItemID`) を入れていたので、注文の view が存在しない品目の id をそのまま返すと、存在する品目の数を多く数えた (数えるたびに存在しない品目を指す明細が増えていく)。呼び先の行は呼び先のモデルの reset の返事から覚えることにして、`refTables` から外した。P1 で残した制約 (存在しない id をそのまま返す操作) が、3 サービスの題材で実際に起きた
+- `--callee <name>=<dir>/` (末尾の `/`) でパッケージ名が取れなかった。同じ名前の `--callee` を 2 回渡すと黙って片方を使っていた。前者は直し、後者はエラーにした
+- 呼び先のパッケージを import するかを `<pkg>.` の部分一致で決めていた (`payment.` が `ment` というパッケージに当たる)。直前が識別子の文字でないときだけにした
+
+### 残した制約
+- `callerEach` の読み方が Lean と Go で違う。Lean は「操作がエラーを返す最初の id まで」、Go は「テストが見た id の数だけ」読み、途中でエラーが返るとテストを止める。行の途中で読む操作がエラーを返す仕様だと、Lean の穴探しは通り Go のテストは落ちる (今の例は全部の行が読める)
+- `Obs` を作るのは 1 歩ごとで、調べる不変条件が `Obs` を使わない場合も作る
+- 送る要求の型 `Out` は呼び先ごとの和型なので、反例の表示や Go 側には出てこない。反例は呼び出しを call id で示す (Phase 1 と同じ)

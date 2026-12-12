@@ -8,9 +8,7 @@ namespace HuntSystemTest
 derive_hunt_gens Examples.Shop.Reservation.service
 derive_hunt_gens Examples.Payment.service
 
-def gens (h : Shop.Holes) : (Shop.system h).toService.Gens :=
-  systemGens (Shop.system h) (hunt_gens% Examples.Shop.Reservation.service)
-    (hunt_gens% Examples.Payment.service)
+def gens (h : Shop.Holes) : (Shop.system h).toService.Gens := system_gens% (Shop.system h)
 
 def found (h : Shop.Holes) (inv : String) (seed : Nat) : Bool :=
   let svc := (Shop.system h).toService

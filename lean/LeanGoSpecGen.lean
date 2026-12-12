@@ -13,8 +13,9 @@ open Lean Meta LeanGoSpec LeanGoSpec.Gen
 
 def usage : String :=
   "usage: lean-go-spec gen <Module> --out <dir> --go-package <pkg> [--service <decl>]\n" ++
-  "       lean-go-spec gen <Module> --out <dir> --go-package <pkg> --callee-out <dir> --callee-package <pkg>\n" ++
-  "         (the caller of the module's @[api_system])"
+  "       lean-go-spec gen <Module> --out <dir> --go-package <pkg> --callee <name>=<dir>...\n" ++
+  "         (the caller of the module's @[api_system]; one --callee per callee, named by its\n" ++
+  "         service name, whose package is the last element of <dir>)"
 
 structure Args where
   module : Name := .anonymous
@@ -23,9 +24,9 @@ structure Args where
   service : Option Name := none
   /-- The lake exe of the reference model; `<service name>-model` by default. -/
   modelExe : Option String := none
-  /-- For the caller of an `@[api_system]`: the callee's generated Go package. -/
-  calleeOut : Option String := none
-  calleePkg : Option String := none
+  /-- For the caller of an `@[api_system]`: each callee's service name and the
+  directory of its generated Go package. -/
+  callees : List (String × String) := []
 
 def parseArgs : List String → Args → Except String Args
   | [], a => if a.module.isAnonymous || a.out.isEmpty || a.pkg.isEmpty
@@ -35,8 +36,13 @@ def parseArgs : List String → Args → Except String Args
   | "--go-package" :: p :: rest, a => parseArgs rest { a with pkg := p }
   | "--service" :: s :: rest, a => parseArgs rest { a with service := some s.toName }
   | "--model-exe" :: e :: rest, a => parseArgs rest { a with modelExe := some e }
-  | "--callee-out" :: d :: rest, a => parseArgs rest { a with calleeOut := some d }
-  | "--callee-package" :: p :: rest, a => parseArgs rest { a with calleePkg := some p }
+  | "--callee" :: c :: rest, a =>
+    match c.splitOn "=" with
+    | [n, d] =>
+      if a.callees.any (·.1 == n) then .error s!"--callee {n} is given twice"
+      -- `dir/` has no last element to name the package by.
+      else parseArgs rest { a with callees := a.callees ++ [(n, String.ofList (d.toList.reverse.dropWhile (· == '/')).reverse)] }
+    | _ => .error s!"--callee takes <name>=<dir>, got {c}\n{usage}"
   | m :: rest, a => parseArgs rest { a with module := m.toName }
 
 def findService (env : Environment) (mod : Name) (wanted : Option Name) : Except String Name := do
@@ -85,9 +91,9 @@ def modelExeOf (a : Args) (name : String) : ModelExe := {
   -- A service name like `my-svc` must still give a name a shell can set.
   env := s!"{name.map fun c => if c.isAlphanum then c.toUpper else '_'}_MODEL" }
 
-/-- The caller of the module's system: its types (the callee's are referred
-to), its Handler and the callee's client, and the system test. -/
-def genSystem (a : Args) (calleeOut calleePkg : String) : IO Unit := do
+/-- The caller of the module's system: its types (the callees' are referred
+to), its Handler and the callees' clients, and the system test. -/
+def genSystem (a : Args) : IO Unit := do
   initSearchPath (← findSysroot)
   let env ← importModules #[{ module := a.module }] {} (trustLevel := 1024)
   let sys ← IO.ofExcept (findSystem env a.module)
@@ -95,19 +101,41 @@ def genSystem (a : Args) (calleeOut calleePkg : String) : IO Unit := do
   let field (f : Name) := mkApp (Lean.mkConst f) (Lean.mkConst sys)
   let run {α} (x : MetaM α) : IO α := do return (← (x.run').toIO ctx { env }).1
   let obsTy ← run (whnfD (field ``System.Obs))
-  let calleeInfo ← run (collectServiceExpr (field ``System.callee) (sys ++ `callee))
-  -- Exactly the types the callee's package declares are referred to there.
-  let info ← run (collectServiceExpr (field ``System.caller) (sys ++ `caller)
-    (external := some (calleeInfo.collected.seen, calleePkg)) (extra := #[obsTy]))
+  let calleeExprs ← run (readCallees (field ``System.callees))
+  let mut callees : Array CalleeGen := #[]
+  let mut configTys : Array (Option Expr) := #[]
+  for e in calleeExprs do
+    let info ← run (collectServiceExpr e (sys ++ `callee))
+    let some (_, dir) := a.callees.find? (·.1 == info.name)
+      | throw <| .userError s!"{sys} calls {info.name}: give its package with --callee {info.name}=<dir>"
+    let some pkg := (System.FilePath.mk dir).fileName
+      | throw <| .userError s!"--callee {info.name}={dir}: no package name in the directory"
+    callees := callees.push
+      { pkg := { client := goName info.name ++ "Client", pkg, path := ← goImportPath dir }, info }
+    let configTy ← run (whnfD (mkApp (Lean.mkConst ``Service.Config) e))
+    configTys := configTys.push (if configTy.isConstOf ``PUnit then none else some configTy)
+  for (n, _) in a.callees do
+    unless callees.any (·.info.name == n) do
+      throw <| .userError s!"{sys} does not call a service named {n}"
+  -- Exactly the types each callee's package declares are referred to there.
+  let external := callees.toList.map fun c => (c.info.collected.seen, c.pkg.pkg)
+  let info ← run (collectServiceExpr (mkApp (Lean.mkConst ``CallingService.toService)
+      (field ``System.caller)) (sys ++ `caller) (external := external)
+      (extra := #[obsTy] ++ configTys.filterMap id))
+  -- The callees' config types as the caller's test names them: the extras after `Obs`.
+  let mut next := 1
+  for j in [0:callees.size] do
+    if configTys[j]!.isSome then
+      callees := callees.modify j ({ · with config := info.extras[next]? })
+      next := next + 1
   let sysInfo ← run (collectSystem sys)
   for w in info.warnings do IO.eprintln s!"lean-go-spec: warning: {w}"
-  let callee : CalleePkg := {
-    client := goName calleeInfo.name ++ "Client", pkg := calleePkg, path := ← goImportPath calleeOut }
-  let test ← IO.ofExcept <| renderSystemTest info sysInfo a.module a.pkg callee calleeInfo
+  let test ← IO.ofExcept <| renderSystemTest info sysInfo a.module a.pkg callees.toList
     (modelExeOf a sysInfo.name) (← specHash env a.module)
+  let pkgs := callees.toList.map (·.pkg)
   IO.FS.createDirAll a.out
-  writeGo s!"{a.out}/types_gen.go" (renderTypes info a.module a.pkg callee)
-  writeGo s!"{a.out}/api_gen.go" (renderAPI info a.module a.pkg callee)
+  writeGo s!"{a.out}/types_gen.go" (renderTypes info a.module a.pkg pkgs)
+  writeGo s!"{a.out}/api_gen.go" (renderAPI info a.module a.pkg pkgs)
   writeGo s!"{a.out}/system_gen_test.go" test
 
 def gen (a : Args) : IO Unit := do
@@ -135,10 +163,7 @@ def main : List String → IO UInt32
     | .error e => IO.eprintln e; return 2
     | .ok a =>
       try
-        match a.calleeOut, a.calleePkg with
-        | some o, some p => genSystem a o p
-        | none, none => gen a
-        | _, _ => throw <| .userError "give both --callee-out and --callee-package"
+        if a.callees.isEmpty then gen a else genSystem a
         return 0
       catch e => IO.eprintln s!"lean-go-spec: {e}"; return 1
   | _ => do

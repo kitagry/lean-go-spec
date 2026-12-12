@@ -117,6 +117,16 @@ func (m *Memory) Item(_ context.Context, sku ItemID) (ItemView, error) {
 	return ItemView{ID: sku, Initial: it.initial, Left: it.left}, nil
 }
 
+func (m *Memory) Items(context.Context) ([]ItemView, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	views := make([]ItemView, 0, len(m.items))
+	for i, it := range m.items {
+		views = append(views, ItemView{ID: ItemID(i), Initial: it.initial, Left: it.left})
+	}
+	return views, nil
+}
+
 func (m *Memory) Holds(context.Context) ([]Hold, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

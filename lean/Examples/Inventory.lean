@@ -103,6 +103,8 @@ inductive Op where
   /-- Give a hold back. -/
   | release (key : HoldKey)
   | item (sku : Ref Item)
+  /-- Every item, so tests can check that no stock is made or lost. -/
+  | items
   /-- The whole ledger of holds, so tests can check where the stock is. -/
   | holds
   deriving Api
@@ -111,6 +113,7 @@ abbrev Op.Resp : Op → Type
   | .reserve .. => HoldOutcome
   | .release _ => ReleaseOutcome
   | .item _ => ItemView
+  | .items => List ItemView
   | .holds => List Hold
 
 def find? (s : State) (k : HoldKey) : Option Hold := s.holds.rows.find? (·.key = k)
@@ -168,6 +171,7 @@ def step (h : Holes) (s : State) : (op : Op) → Except ApiError (State × op.Re
   | .item id => do
     let it ← s.items.find id |>.orThrow .notFound
     return (s, ⟨id, it.initial, it.left⟩)
+  | .items => return (s, s.items.rows.zipIdx.map fun (it, i) => ⟨⟨i⟩, it.initial, it.left⟩)
   | .holds => return (s, s.holds.rows)
 
 /-- How many of item `i` the held holds take. -/

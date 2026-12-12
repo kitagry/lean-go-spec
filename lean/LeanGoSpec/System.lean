@@ -1,19 +1,28 @@
 import LeanGoSpec.Core
 
 /-!
-Composing a service with the service it calls (docs/dsl.md rules 6-9).
+Composing a service with the services it calls (docs/dsl.md rules 6-9).
 
-A calling service writes, besides its `Service`, how it talks to the callee:
-`send` (a user operation and the requests it sends), `onReply`, `onTimeout`
-and `restart`. The models never call each other: `System.step` moves the
-requests and replies through the network, where the faults happen. The service
-models know nothing of the faults (compose's lesson).
+A calling service is declared once, as a `CallingService`: besides what a
+`Service` has, it says which services it calls (`callees`, by their API), what
+each user operation sends (`send`), how it takes each callee's replies and
+timeouts (`links`), and what survives a restart. Its `Service` (the `step` the
+tests drive) is made from `send`, so the two cannot disagree.
+
+The models never call each other: `System.step` moves the requests and replies
+through the network, where the faults happen. The service models know nothing
+of the faults (compose's lesson).
 
 One step of the whole system (`Event`) is a user operation, something the
 network does to one message in flight (deliver it, in any order; lose it;
 duplicate it), a timeout firing in the caller, or the caller restarting.
 Messages are named by their call id and direction (rule 7), so the Go side can
 name the same message later without counting positions.
+
+The system's invariants are stated on `Obs`, which is collected from read
+operations only, as `sources` says. The hole hunt collects it from the models
+here, the Go test from the Handler and the callees' models: one declaration, so
+the two cannot collect different things.
 
 `System.toService` turns the whole system into a `Service` whose operations
 are the events, so the hole hunt (`LeanGoSpec.Hunt`) runs on it unchanged.
@@ -23,18 +32,76 @@ namespace LeanGoSpec
 
 open Lean
 
-/-- How `svc` calls a service with operations `Out` (rule 8). Indexed by the
-callee's API types rather than the callee, so the same `Calls` works with a
-variant of the callee (one with a hole opened, say). -/
-structure Calls (svc : Service) (Out : Type) (OutResp : Out → Type) (OutError : Type) where
-  /-- A user operation, and the requests to the callee it sends. -/
-  send : svc.State → (op : svc.Op) → Except svc.Error (svc.State × svc.Resp op × List Out)
+/-- The API of a service without its model: what a caller is written against,
+so a variant of the callee (a hole opened, say) fits the same caller. -/
+structure Sig where
+  Op : Type
+  Resp : Op → Type
+  Error : Type
+
+def Service.sig (s : Service) : Sig := ⟨s.Op, s.Resp, s.Error⟩
+
+/-- A request to one of the callees `gs`: the library makes the type, a caller
+makes values with `Out.to`. -/
+def Out : List Sig → Type
+  | [] => Empty
+  | g :: gs => g.Op ⊕ Out gs
+
+namespace Out
+
+def Resp : {gs : List Sig} → Out gs → Type
+  | [], o => nomatch o
+  | g :: _, .inl op => g.Resp op
+  | _ :: _, .inr o => Resp o
+
+def Error : {gs : List Sig} → Out gs → Type
+  | [], o => nomatch o
+  | g :: _, .inl _ => g.Error
+  | _ :: _, .inr o => Error o
+
+/-- Which callee a request goes to (its position). -/
+def index : {gs : List Sig} → Out gs → Nat
+  | [], o => nomatch o
+  | _ :: _, .inl _ => 0
+  | _ :: _, .inr o => index o + 1
+
+end Out
+
+/-- `To g gs`: `g` is one of the callees `gs`, and `To.to` makes a request to it. -/
+class To (g : Sig) (gs : List Sig) where
+  to : g.Op → Out gs
+
+instance (priority := high) {g : Sig} {gs : List Sig} : To g (g :: gs) := ⟨Sum.inl⟩
+instance {g h : Sig} {gs : List Sig} [To g gs] : To g (h :: gs) := ⟨fun op => Sum.inr (To.to op)⟩
+
+/-- A request to the callee `s` (by its service: `Out.to Payment.service (.charge k a)`). -/
+def Out.to (s : Service) {gs : List Sig} [To s.sig gs] (op : s.Op) : Out gs := To.to (g := s.sig) op
+
+/-- How a caller with state `σ`, calling `all`, takes the replies of the callee `g` (rule 8). -/
+structure Link (σ : Type) (all : List Sig) (g : Sig) where
   /-- A reply comes back, carrying the request it answers. -/
-  onReply : svc.State → (out : Out) → Except OutError (OutResp out) → svc.State × List Out
-  /-- The caller stopped waiting for `out`. Resending is returning it again. -/
-  onTimeout : svc.State → Out → svc.State × List Out := fun s _ => (s, [])
-  /-- What survives a restart (rule 6). Everything, by default. -/
-  restart : svc.State → svc.State := id
+  onReply : σ → (op : g.Op) → Except g.Error (g.Resp op) → σ × List (Out all)
+  /-- The caller stopped waiting for `op`. Resending is returning it again. -/
+  onTimeout : σ → g.Op → σ × List (Out all) := fun s _ => (s, [])
+
+/-- One `Link` per callee, in the order of the callees. -/
+inductive Links (σ : Type) (all : List Sig) : List Sig → Type 1 where
+  | nil : Links σ all []
+  | cons {g : Sig} {gs : List Sig} (l : Link σ all g) (rest : Links σ all gs) : Links σ all (g :: gs)
+
+namespace Links
+
+def onReply {σ : Type} {all : List Sig} : {gs : List Sig} → Links σ all gs → σ → (o : Out gs) →
+    Except o.Error o.Resp → σ × List (Out all)
+  | _ :: _, .cons l _, s, .inl op, r => l.onReply s op r
+  | _ :: _, .cons _ rest, s, .inr o, r => rest.onReply s o r
+
+def onTimeout {σ : Type} {all : List Sig} : {gs : List Sig} → Links σ all gs → σ → Out gs →
+    σ × List (Out all)
+  | _ :: _, .cons l _, s, .inl op => l.onTimeout s op
+  | _ :: _, .cons _ rest, s, .inr o => rest.onTimeout s o
+
+end Links
 
 /-- `Service.step` of a calling service: its `send` without the requests. -/
 def dropSends {σ ο ε : Type} {ρ : ο → Type} {out : Type}
@@ -42,35 +109,129 @@ def dropSends {σ ο ε : Type} {ρ : ο → Type} {out : Type}
     σ → (op : ο) → Except ε (σ × ρ op) :=
   fun s op => (send s op).map fun (s, r, _) => (s, r)
 
+/-- A service that calls other services, declared once (rule 8). -/
+structure CallingService where
+  name : String
+  Config : Type
+  State : Type
+  Op : Type
+  Resp : Op → Type
+  Error : Type
+  init : Config → State
+  /-- The APIs of the services it calls: `[Inventory.service.sig, Payment.service.sig]`. -/
+  callees : List Sig
+  /-- A user operation, and the requests to the callees it sends. -/
+  send : State → (op : Op) → Except Error (State × Resp op × List (Out callees))
+  links : Links State callees callees
+  /-- What survives a restart (rule 6). Everything, by default. -/
+  restart : State → State := id
+  invariants : List (Inv State) := []
+  tables : State → List (String × Nat) := by table_counts
+  [configApi : Api Config]
+  [opApi : Api Op]
+  [errorApi : Api Error]
+  respApi : (op : Op) → Api (Resp op) := by intro op; cases op <;> exact inferInstance
+
+/-- The caller as a service: what its own tests and the reference model drive. -/
+def CallingService.toService (c : CallingService) : Service :=
+  let _ := c.configApi
+  let _ := c.opApi
+  let _ := c.errorApi
+  { name := c.name, Config := c.Config, State := c.State, Op := c.Op, Resp := c.Resp,
+    Error := c.Error, init := c.init, step := dropSends c.send, invariants := c.invariants,
+    tables := c.tables, respApi := c.respApi }
+
+/-- Run the read operation `op` (in its JSON form) on `s`: its answer in JSON,
+or why it could not. -/
+def Service.query (s : Service) (st : s.State) (op : Json) : Except String Json :=
+  let _ := s.opApi
+  let _ := s.errorApi
+  match (Api.dec op : Except DecodeError s.Op) with
+  | .error e => .error s!"{s.name}: {repr e}"
+  | .ok o => match s.step st o with
+    | .ok (_, r) => .ok (@Api.enc _ (s.respApi o) r)
+    | .error e => .error s!"{s.name} {op.compress}: {(Api.enc e).compress}"
+
+/-- The services a caller calls, matching its `callees` by API. -/
+inductive Callees : List Sig → Type 1 where
+  | nil : Callees []
+  | cons (s : Service) {gs : List Sig} (rest : Callees gs) : Callees (s.sig :: gs)
+
+namespace Callees
+
+def States : Callees gs → Type
+  | .nil => Unit
+  | .cons s rest => s.State × rest.States
+
+def Configs : Callees gs → Type
+  | .nil => Unit
+  | .cons s rest => s.Config × rest.Configs
+
+def init : (cs : Callees gs) → cs.Configs → cs.States
+  | .nil, _ => ()
+  | .cons s rest, c =>
+    let c : s.Config × rest.Configs := c
+    ((s.init c.1, rest.init c.2) : s.State × rest.States)
+
+@[reducible] def configsApi : (cs : Callees gs) → Api cs.Configs
+  | .nil => inferInstanceAs (Api Unit)
+  | .cons s rest =>
+    let _ := s.configApi
+    let _ := rest.configsApi
+    inferInstanceAs (Api (s.Config × rest.Configs))
+
+/-- The callee `o` goes to answers it. -/
+def step : (cs : Callees gs) → cs.States → (o : Out gs) → Except o.Error (cs.States × o.Resp)
+  | .cons s rest, st, .inl op =>
+    let st : s.State × rest.States := st
+    (s.step st.1 op).map fun (a, r) => (((a, st.2) : s.State × rest.States), r)
+  | .cons s rest, st, .inr o =>
+    let st : s.State × rest.States := st
+    (rest.step st.2 o).map fun (b, r) => (((st.1, b) : s.State × rest.States), r)
+
+def invariants : (cs : Callees gs) → List (Inv cs.States)
+  | .nil => []
+  | .cons s rest =>
+    s.invariants.map (fun i => ⟨i.name, fun (st : s.State × rest.States) => i.holds st.1⟩) ++
+    rest.invariants.map (fun i => ⟨i.name, fun (st : s.State × rest.States) => i.holds st.2⟩)
+
+/-- Run the read operation `op` (in its JSON form) on the callee named `name`:
+its answer in JSON, or why it could not. -/
+def query : (cs : Callees gs) → cs.States → String → Json → Except String Json
+  | .nil, _, name, _ => .error s!"no callee {name}"
+  | .cons s rest, st, name, op =>
+    let st : s.State × rest.States := st
+    if s.name == name then s.query st.1 op else rest.query st.2 name op
+
+end Callees
+
 /-- Rule 9: only synchronous calls (a request and its reply) for now. A queue
 with declared delivery properties is where asynchronous calls would go. -/
 inductive Channel where
   | rpc
 
-/-- How the Go test of the caller collects one field of `Obs`. Rule 4: through
-the read operations, which is all a test can see. -/
+/-- Where one field of `Obs` comes from. Rule 4: from the read operations,
+which is all a test can see. -/
 inductive Source where
-  /-- Call the caller's operation `op` (it takes one `Ref`) on every id the test
-  has seen, and collect the answers. -/
-  | callerEach (op : String)
-  /-- Call the callee's operation `op` (it takes no argument) once, on the
-  callee's reference model. -/
-  | callee (op : String)
+  /-- The caller's operation `op`, which takes no argument. -/
+  | caller (op : String)
+  /-- The caller's operation `op`, which takes one `Ref` named `arg`, on every
+  row: the answers as a list. -/
+  | callerEach (op : String) (arg : String := "id")
+  /-- The operation `op` of the callee named `callee`, which takes no argument. -/
+  | callee (callee : String) (op : String)
 
-/-- A caller, the callee it calls, and the invariants of the two together,
-stated on what both sides let tests observe (`Obs`). -/
+/-- A caller, the services it calls, and the invariants of them together,
+stated on what tests can observe (`Obs`). -/
 structure System where
   name : String
-  caller : Service
-  callee : Service
-  calls : Calls caller callee.Op callee.Resp callee.Error
+  caller : CallingService
+  callees : Callees caller.callees
   channel : Channel := .rpc
   Obs : Type
-  observe : caller.State → callee.State → Obs
+  /-- For each field of `Obs`, the read operation it comes from. -/
+  sources : List (String × Source)
   invariants : List (Inv Obs) := []
-  /-- For each field of `Obs`, how the Go test collects it. They must agree with
-  `observe`, which is how the hole hunt collects it. -/
-  sources : List (String × Source) := []
   [obsApi : Api Obs]
 
 namespace System
@@ -82,19 +243,22 @@ inductive Dir where
 
 structure Msg (sys : System) where
   call : Nat
-  op : sys.callee.Op
+  op : Out sys.caller.callees
   /-- `none` for the request, the callee's answer for the reply. -/
-  reply : Option (Except sys.callee.Error (sys.callee.Resp op))
+  reply : Option (Except op.Error op.Resp)
 
 def Msg.dir (m : Msg sys) : Dir := if m.reply.isSome then .resp else .req
 
 structure World (sys : System) where
   caller : sys.caller.State
-  callee : sys.callee.State
+  callees : sys.callees.States
   net : List (Msg sys)
   nextCall : Nat
   /-- Calls the caller still waits for: a timeout can fire for them. -/
-  waiting : List (Nat × sys.callee.Op)
+  waiting : List (Nat × Out sys.caller.callees)
+  /-- `Obs` of this world, made once per step by `toService` (every system
+  invariant reads it). -/
+  obs : Except String sys.Obs := .error "not observed yet"
 
 inductive Event (sys : System) where
   | user (op : sys.caller.Op)
@@ -109,10 +273,12 @@ inductive Event (sys : System) where
   /-- The caller's process restarts. Only what `restart` keeps survives. -/
   | restart
 
-def init (sys : System) (c : sys.caller.Config × sys.callee.Config) : World sys :=
-  ⟨sys.caller.init c.1, sys.callee.init c.2, [], 0, []⟩
+abbrev Config (sys : System) : Type := sys.caller.Config × sys.callees.Configs
 
-def sendAll (w : World sys) (outs : List sys.callee.Op) : World sys :=
+def init (sys : System) (c : sys.Config) : World sys :=
+  { caller := sys.caller.init c.1, callees := sys.callees.init c.2, net := [], nextCall := 0, waiting := [] }
+
+def sendAll (w : World sys) (outs : List (Out sys.caller.callees)) : World sys :=
   outs.foldl (init := w) fun w op =>
     { w with net := w.net ++ [⟨w.nextCall, op, none⟩], nextCall := w.nextCall + 1,
              waiting := w.waiting ++ [(w.nextCall, op)] }
@@ -129,18 +295,18 @@ def deliver (w : World sys) (call : Nat) (dir : Dir) : World sys :=
     let w := { w with net := removeAt w.net i }
     match m.reply with
     | none =>
-      let (b, r) := match sys.callee.step w.callee m.op with
+      let (b, r) := match sys.callees.step w.callees m.op with
         | .ok (b, r) => (b, Except.ok r)
-        | .error e => (w.callee, .error e)
-      { w with callee := b, net := w.net ++ [⟨m.call, m.op, some r⟩] }
+        | .error e => (w.callees, .error e)
+      { w with callees := b, net := w.net ++ [⟨m.call, m.op, some r⟩] }
     | some r =>
-      let (a, outs) := sys.calls.onReply w.caller m.op r
+      let (a, outs) := sys.caller.links.onReply w.caller m.op r
       sendAll { w with caller := a, waiting := w.waiting.filter (·.1 != call) } outs
 
 /-- Events always succeed; one that names nothing does nothing. -/
 def step (w : World sys) : Event sys → World sys
   | .user op =>
-    match sys.calls.send w.caller op with
+    match sys.caller.send w.caller op with
     | .ok (a, _, outs) => sendAll { w with caller := a } outs
     | .error _ => w
   | .deliver c d => deliver w c d
@@ -155,16 +321,56 @@ def step (w : World sys) : Event sys → World sys
   | .timeout c =>
     match w.waiting.find? (·.1 == c) with
     | some (_, op) =>
-      let (a, outs) := sys.calls.onTimeout w.caller op
+      let (a, outs) := sys.caller.links.onTimeout w.caller op
       sendAll { w with caller := a, waiting := w.waiting.filter (·.1 != c) } outs
     | none => w
-  | .restart => { w with caller := sys.calls.restart w.caller, waiting := [] }
+  | .restart => { w with caller := sys.caller.restart w.caller, waiting := [] }
 
-/-- Each side's own invariants and the system's, on one world. -/
+/-- How many rows `callerEach` reads at most: a guard against a read operation
+that never answers an error. -/
+def maxRows : Nat := 1000
+
+/-- Run the caller's read operation `op` (in its JSON form). -/
+def queryCaller (sys : System) (st : sys.caller.State) (op : Json) : Except String Json :=
+  sys.caller.toService.query st op
+
+/-- `Obs` of a world, collected as `sources` says: the same read operations the
+Go test calls. -/
+def observe (sys : System) (w : World sys) : Except String sys.Obs := do
+  let _ := sys.obsApi
+  let fields ← sys.sources.mapM fun (field, src) => do
+    let v ← match src with
+      | .caller op => queryCaller sys w.caller (Json.mkObj [(tagKey, op)])
+      | .callerEach op arg =>
+        -- Every row: until the first id the operation rejects (rows are 0..n-1).
+        -- Running out of fuel is an error, not a silently cut list.
+        let rec rows (i : Nat) (fuel : Nat) (acc : Array Json) : Except String (Array Json) :=
+          match fuel with
+          | 0 => .error s!"{op} answered more than {maxRows} rows: does it reject an id that does not exist?"
+          | fuel + 1 =>
+            match queryCaller sys w.caller (Json.mkObj [(tagKey, op), (arg, toJson i)]) with
+            | .ok v => rows (i + 1) fuel (acc.push v)
+            | .error _ => .ok acc
+        pure (Json.arr (← rows 0 (maxRows + 1) #[]))
+      | .callee c op => sys.callees.query w.callees c (Json.mkObj [(tagKey, op)])
+    return (field, v)
+  match (Api.dec (Json.mkObj fields) : Except DecodeError sys.Obs) with
+  | .ok o => return o
+  | .error e => throw s!"Obs from the sources: {repr e}"
+
+/-- `w` with its `Obs`. -/
+def observed (w : World sys) : World sys := { w with obs := sys.observe w }
+
+/-- Each side's own invariants and the system's, on one world (`observed`). An
+`Obs` the sources cannot make breaks a pseudo-invariant, so a wrong `sources`
+shows. -/
 def allInvariants (sys : System) : List (Inv (World sys)) :=
   sys.caller.invariants.map (fun i => ⟨i.name, fun w => i.holds w.caller⟩) ++
-  sys.callee.invariants.map (fun i => ⟨i.name, fun w => i.holds w.callee⟩) ++
-  sys.invariants.map (fun i => ⟨i.name, fun w => i.holds (sys.observe w.caller w.callee)⟩)
+  sys.callees.invariants.map (fun i => ⟨i.name, fun w => i.holds w.callees⟩) ++
+  [⟨"sources", fun w => w.obs.isOk⟩] ++
+  sys.invariants.map (fun i => ⟨i.name, fun w => match w.obs with
+    | .ok o => i.holds o
+    | .error _ => true⟩)
 
 instance : Api Dir where
   enc | .req => "req" | .resp => "resp"
@@ -186,26 +392,18 @@ instance (sys : System) : Api (Event sys) where
     | .restart => Json.mkObj [(tagKey, "restart")]
   dec _ := .error (.shape "events are not decoded")
 
-instance [Api α] [Api β] : Api (α × β) where
-  enc p := .arr #[Api.enc p.1, Api.enc p.2]
-  dec j := do
-    let arr ← liftShape j.getArr?
-    match arr.toList with
-    | [a, b] => return (← Api.dec a, ← Api.dec b)
-    | _ => .error (.shape "expected a pair")
-
 /-- The whole system as one service whose operations are the events. -/
 def toService (sys : System) : Service :=
   let _ := sys.caller.configApi
-  let _ := sys.callee.configApi
+  let _ := sys.callees.configsApi
   { name := sys.name
-    Config := sys.caller.Config × sys.callee.Config
+    Config := sys.Config
     State := World sys
     Op := Event sys
     Resp := fun _ => Unit
     Error := Unit
-    init := sys.init
-    step := fun w e => .ok (step w e, ())
+    init := fun c => observed (sys.init c)
+    step := fun w e => .ok (observed (step w e), ())
     invariants := sys.allInvariants
     respApi := fun _ => inferInstance }
 

@@ -1,5 +1,5 @@
 name = "reservation"
-defaultTargets = ["LeanGoSpecTest", "Examples", "lean-go-spec", "reservation-model", "fixture-model", "payment-model", "shop-model", "inventory-model"]
+defaultTargets = ["LeanGoSpecTest", "Examples", "lean-go-spec", "reservation-model", "fixture-model", "payment-model", "shop-model", "inventory-model", "store-model"]
 
 [[require]]
 name = "plausible"
@@ -51,3 +51,11 @@ root = "Examples.InventoryMain"
 [[lean_exe]]
 name = "inventory-hunt"
 root = "Examples.InventoryHunt"
+
+[[lean_exe]]
+name = "store-hunt"
+root = "Examples.StoreHunt"
+
+[[lean_exe]]
+name = "store-model"
+root = "Examples.StoreMain"

@@ -3,6 +3,7 @@
 package reservation
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/kitagry/lean-go-spec/go/examples/payment"
@@ -11,26 +12,26 @@ import (
 	"pgregory.net/rapid"
 )
 
-// TestSystem runs the Handler against the payment reference model, with a fault
-// on every call to it, and checks the invariants of shop on what it
+// TestSystem runs the Handler against the payment reference model, with a
+// fault on every call to it, and checks the invariants of shop on what it
 // observes after every operation. The package must define, in a
 // non-generated _test.go file:
 //
 //	func newTestHandler(payment PaymentClient) Handler
 
-const systemSpecHash = "12677491787898966067"
+const systemSpecHash = "5495250454341757247"
 
 func TestSystem(t *testing.T) {
-	callee := paymenttest.Start(t)
+	paymentModel := paymenttest.Start(t)
 	sys := lgs.StartModel(t, lgs.ModelPath("SHOP_MODEL", "shop-model"), systemSpecHash)
 	ctx := t.Context()
 	rapid.Check(t, func(t *rapid.T) {
-		if _, err := callee.Reset(); err != nil {
+		refs := lgs.NewRefs(refTables)
+		if _, err := paymentModel.Reset(); err != nil {
 			t.Fatal(err)
 		}
 		net := lgs.NewNet(t)
-		refs := lgs.NewRefs(nil)
-		h := newTestHandler(paymenttest.Faulty(callee, net))
+		h := newTestHandler(paymenttest.Faulty(paymentModel, net))
 		check := func(t *rapid.T) {
 			obs := Obs{Reservations: []ResView{}}
 			for id := range refs.Count("Examples.Shop.Reservation.Res") {
@@ -40,7 +41,7 @@ func TestSystem(t *testing.T) {
 				}
 				obs.Reservations = append(obs.Reservations, v)
 			}
-			if v, err := callee.Ledger(ctx); err != nil {
+			if v, err := paymentModel.Ledger(ctx); err != nil {
 				t.Fatal(err)
 			} else {
 				obs.Ledger = v
@@ -56,7 +57,7 @@ func TestSystem(t *testing.T) {
 				got, err := h.Create(ctx, amount)
 				lgs.SpecErr[APIError](t, err)
 				if err == nil {
-					refs.Seen("Examples.Shop.Reservation.Res", uint32(got))
+					refs.SeenIn(got)
 				}
 				check(t)
 			},
@@ -77,8 +78,11 @@ func TestSystem(t *testing.T) {
 			},
 			"get": func(t *rapid.T) {
 				id, _, _ := lgs.DrawRef[ResID](t, refs, "Examples.Shop.Reservation.Res", "id")
-				_, err := h.Get(ctx, id)
+				got, err := h.Get(ctx, id)
 				lgs.SpecErr[APIError](t, err)
+				if err == nil {
+					refs.SeenIn(got)
+				}
 				check(t)
 			},
 			"deliverHeld": func(t *rapid.T) {
@@ -93,4 +97,8 @@ func drawpaymentAmount(t *rapid.T, refs *lgs.Refs, label string) (payment.Amount
 	val := uint32(lgs.NearBound(t, label+".val", 20, 100))
 	v, err := payment.NewAmount(val)
 	return v, val, err == nil
+}
+
+var refTables = map[reflect.Type]string{
+	reflect.TypeFor[ResID](): "Examples.Shop.Reservation.Res",
 }

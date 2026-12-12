@@ -15,9 +15,6 @@ structure Obs where
   ledger : List Payment.Entry
   deriving Api
 
-def observe (a : Reservation.State) (b : Payment.State) : Obs :=
-  ⟨a.reservations.rows.zipIdx.map (fun (r, i) => ⟨⟨i⟩, r.amount, r.status⟩), b.entries.rows⟩
-
 def activeCharges (o : Obs) (id : Nat) : Nat :=
   (o.ledger.filter fun e => e.key.res == id && e.status == .charged).length
 
@@ -56,16 +53,14 @@ def payment (h : Holes) : Service := { Payment.service with step := paymentStep 
 
 def system (h : Holes) : System where
   name := "shop"
-  caller := Reservation.service
-  callee := payment h
-  calls := Reservation.calls { a := h.a, b := h.b }
+  caller := Reservation.withHoles { a := h.a, b := h.b }
+  callees := .cons (payment h) .nil
   Obs := Obs
-  observe := observe
   invariants := [
     inv "J1 atMostOneCharge" atMostOneCharge,
     inv "J2 chargedOnlyIfPaid" chargedOnlyIfPaid,
     inv "J3 confirmedIsCharged" confirmedIsCharged ]
-  sources := [("reservations", .callerEach "get"), ("ledger", .callee "ledger")]
+  sources := [("reservations", .callerEach "get"), ("ledger", .callee "payment" "ledger")]
 
 @[api_system] def shop : System := system {}
 

@@ -81,4 +81,13 @@ instance [Api α] : Api (Option α) where
     | .null => .ok none
     | j => some <$> Api.dec j
 
+/-- A pair is a two-element array (a system's config: the caller's and the callees'). -/
+instance [Api α] [Api β] : Api (α × β) where
+  enc p := .arr #[Api.enc p.1, Api.enc p.2]
+  dec j := do
+    let arr ← liftShape j.getArr?
+    match arr.toList with
+    | [a, b] => return (← Api.dec a, ← Api.dec b)
+    | _ => .error (.shape "expected a pair")
+
 end LeanGoSpec

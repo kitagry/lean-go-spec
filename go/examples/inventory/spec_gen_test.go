@@ -16,7 +16,7 @@ import (
 //
 //	func newTestHandler(config []Stock) Handler
 
-const specHash = "14985109282603000541"
+const specHash = "15627230953362528398"
 
 func TestSpec(t *testing.T) {
 	m := lgs.StartModel(t, lgs.ModelPath("INVENTORY_MODEL", "inventory-model"), specHash)
@@ -61,6 +61,14 @@ func TestSpec(t *testing.T) {
 				sku, skuRaw, _ := lgs.DrawRef[ItemID](t, refs, "Examples.Inventory.Item", "sku")
 				op := lgs.Op("item", "sku", skuRaw)
 				got, err := h.Item(ctx, sku)
+				lgs.Check[APIError](t, m, op, got, err)
+				if err == nil {
+					refs.SeenIn(got)
+				}
+			},
+			"items": func(t *rapid.T) {
+				op := lgs.Op("items")
+				got, err := h.Items(ctx)
 				lgs.Check[APIError](t, m, op, got, err)
 				if err == nil {
 					refs.SeenIn(got)

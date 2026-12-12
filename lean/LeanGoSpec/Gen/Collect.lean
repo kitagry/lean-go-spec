@@ -95,9 +95,9 @@ structure Collected where
   consts : Array (String × Nat) := #[]
   seen : NameSet := {}
   errorType : Name := .anonymous
-  /-- The types the callee's package declares (its `seen`) and that package:
+  /-- The types each callee's package declares (its `seen`) and that package:
   they are referred to (`payment.Amount`) rather than declared again. -/
-  external : Option (NameSet × String) := none
+  external : List (NameSet × String) := []
   deriving Inhabited
 
 abbrev GenM := StateT Collected MetaM
@@ -108,8 +108,8 @@ def docOf (n : Name) : MetaM (Option String) := do
 /-- `base`, the Go name of `n` (a type, or `Ref ++ target` for an id), qualified
 when the callee's package declares it. -/
 def qualifyExternal (n : Name) (base : String) : GenM String := do
-  match (← get).external with
-  | some (names, pkg) => return if names.contains n then s!"{pkg}.{base}" else base
+  match (← get).external.find? (·.1.contains n) with
+  | some (_, pkg) => return s!"{pkg}.{base}"
   | none => return base
 
 def goNameOf (n : Name) : GenM String := qualifyExternal n (goName n.getString!)
@@ -260,9 +260,9 @@ partial def rawNum (ty : Expr) : Bool :=
     | _ => false
 
 /-- Collects the service `svc` (an expression of type `Service`, named `decl`
-in messages). `external` makes the callee's types references to its package;
+in messages). `external` makes the callees' types references to their packages;
 `extra` are more types to declare (a system's `Obs`). -/
-def collectServiceExpr (svc : Expr) (decl : Name) (external : Option (NameSet × String) := none)
+def collectServiceExpr (svc : Expr) (decl : Name) (external : List (NameSet × String) := [])
     (extra : Array Expr := #[]) : MetaM ServiceInfo := do
   let field (f : Name) := whnfD (mkApp (Lean.mkConst f) svc)
   let name ← stringLit (← field ``Service.name)

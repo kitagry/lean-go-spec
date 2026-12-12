@@ -53,7 +53,7 @@ def genEvent (sys : System) (op : HuntGen sys.caller.Op) (mix : Mix) (w : World 
 /-- As long as `Gen.listOf` would make it, but each event drawn against the
 world the earlier ones led to. -/
 def genEvents (sys : System) (op : HuntGen sys.caller.Op) (mix : Mix)
-    (c : sys.caller.Config × sys.callee.Config) : Gen (List (Event sys)) := do
+    (c : sys.Config) : Gen (List (Event sys)) := do
   let n ← genNatUpTo (← Gen.getSize)
   let mut w := sys.init c
   let mut evs := #[]
@@ -74,16 +74,51 @@ def eventMapCalls (f : Nat → Nat) : Event sys → Event sys
   | .timeout c => .timeout (f c)
   | e => e
 
-/-- The generators of a system, from those of both services (`hunt_gens%` of
-each). Only the caller's operations are drawn; the callee's come from `send`. -/
-def systemGens (sys : System) (caller : sys.caller.Gens) (callee : sys.callee.Gens)
+/-- The generators of a system: the caller's operations and the configs of the
+caller and every callee. `system_gens% sys` finds them from the instances
+`derive_hunt_gens` made. Only the caller's operations are drawn; the callees'
+come from `send`. -/
+def systemGens (sys : System) (op : HuntGen sys.caller.Op) (config : HuntGen sys.Config)
     (mix : Mix := {}) : sys.toService.Gens :=
-  let _ := caller.config
-  let _ := callee.config
-  { config := inferInstanceAs (HuntGen (sys.caller.Config × sys.callee.Config))
-    op := ⟨return .user (← caller.op.gen), eventMapRefs caller.op⟩
-    ops := genEvents sys caller.op mix
+  { config := config
+    op := ⟨return .user (← op.gen), eventMapRefs op⟩
+    ops := genEvents sys op mix
     mapCalls := eventMapCalls
     callRange := 12 }
+
+section Elab
+
+open Lean Elab Term Meta
+
+/-- `ty` with every component of a pair unfolded to the type it stands for
+(`sys.callees.Configs` is `List Stock × (Unit × Unit)`), so instances are found
+for the components. -/
+partial def unfoldPairs (ty : Expr) : MetaM Expr := do
+  let ty ← whnfD ty
+  match ty.getAppFnArgs with
+  | (``Prod, #[a, b]) => mkAppM ``Prod #[← unfoldPairs a, ← unfoldPairs b]
+  | _ => return ty
+
+/-- `system_gens% sys [mix]`: `systemGens` with the generators `derive_hunt_gens`
+made for the caller and for each callee's config. -/
+syntax "system_gens% " term:max (term:max)? : term
+
+elab_rules : term
+  | `(system_gens% $sys $[$mix]?) => do
+    let sysE ← elabTerm sys (some (mkConst ``System))
+    let inst (ty : Expr) : TermElabM Term := do
+      let ty ← unfoldPairs ty
+      match ← synthInstance? (mkApp (mkConst ``HuntGen) ty) with
+      | some i => exprToSyntax i
+      | none => throwError "system_gens%: no generator for {ty}; run derive_hunt_gens on the \
+          services first"
+    let op ← inst (mkApp (mkConst ``CallingService.Op) (mkApp (mkConst ``System.caller) sysE))
+    let config ← inst (mkApp (mkConst ``System.Config) sysE)
+    let mix ← match mix with
+      | some m => pure m
+      | none => `(({} : LeanGoSpec.Hunt.Mix))
+    elabTerm (← `(LeanGoSpec.Hunt.systemGens $sys $op $config $mix)) none
+
+end Elab
 
 end LeanGoSpec.Hunt

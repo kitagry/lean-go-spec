@@ -102,13 +102,14 @@ def validationError : String :=
   "type ValidationError struct {\n\tType string\n\t// Rule is the field and its proposition, as in the Lean source.\n\tRule string\n\tValue any\n}\n\n" ++
   "func (e *ValidationError) Error() string {\n\treturn fmt.Sprintf(\"%s: %v violates %s\", e.Type, e.Value, e.Rule)\n}\n\n"
 
-/-- The callee a caller calls: the alias name, the Go package and its import path. -/
+/-- A callee a caller calls: the alias name, the Go package and its import path. -/
 structure CalleePkg where
   client : String
   pkg : String
   path : String
+  deriving Inhabited
 
-def renderTypes (info : ServiceInfo) (src : Name) (pkg : String) (callee : Option CalleePkg := none) :
+def renderTypes (info : ServiceInfo) (src : Name) (pkg : String) (callees : List CalleePkg := []) :
     String := Id.run do
   -- The callee's types are declared in the callee's package.
   let decls := info.collected.decls.filter (!·.goName.contains '.')
@@ -126,21 +127,21 @@ def renderTypes (info : ServiceInfo) (src : Name) (pkg : String) (callee : Optio
       String.join (info.collected.consts.map fun (n, v) => s!"\t{n} = {v}\n").toList ++ ")\n\n"
   unless entities.isEmpty do body := body ++ validationError
   for d in decls do body := body ++ renderDecl info.error d
-  -- The callee's package, when a type here has a field of one of its types.
+  -- A callee's package, when a type here has a field of one of its types.
   -- Looking at the field types, not the body, so a doc comment mentioning
   -- `payment.` does not add an unused import.
   let fieldTys := decls.flatMap fun
     | .entity _ _ _ fs _ | .struct _ _ _ fs => fs.map (·.ty.render)
     | _ => #[]
-  let calleeImport := match callee with
-    | some c => if fieldTys.any (fun t => (t.splitOn s!"{c.pkg}.").length > 1) then [c.path] else []
-    | none => []
-  return header src pkg (imports ++ calleeImport) ++ body
+  let calleeImports := callees.filterMap fun c =>
+    if fieldTys.any (fun t => (t.splitOn s!"{c.pkg}.").length > 1) then some c.path else none
+  return header src pkg (imports ++ calleeImports) ++ body
 
-def renderAPI (info : ServiceInfo) (src : Name) (pkg : String) (callee : Option CalleePkg := none) :
+def renderAPI (info : ServiceInfo) (src : Name) (pkg : String) (callees : List CalleePkg := []) :
     String := Id.run do
-  let mut out := header src pkg ("context" :: (callee.map (·.path)).toList)
-  if let some c := callee then
+  -- Every callee's package, for its client alias.
+  let mut out := header src pkg ("context" :: callees.map (·.path))
+  for c in callees do
     out := out ++ s!"// {c.client} is what this service calls: the whole API of {c.pkg} (rule 8).
 " ++
       s!"// An error that is not a {c.pkg}.APIError means the outcome is unknown (a timeout).

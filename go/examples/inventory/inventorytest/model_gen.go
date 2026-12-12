@@ -10,7 +10,7 @@ import (
 	"github.com/kitagry/lean-go-spec/go/lgs"
 )
 
-const specHash = "14985109282603000541"
+const specHash = "15627230953362528398"
 
 // Model is Examples.Inventory.service served by its Lean reference model, as a inventory.Handler.
 // An error that is not the spec's means the model process misbehaved.
@@ -45,6 +45,12 @@ func (m *Model) Release(ctx context.Context, key inventory.HoldKey) (inventory.R
 func (m *Model) Item(ctx context.Context, sku inventory.ItemID) (inventory.ItemView, error) {
 	var out inventory.ItemView
 	err := lgs.Invoke[inventory.APIError](m.m, lgs.Op("item", "sku", sku), &out)
+	return out, err
+}
+
+func (m *Model) Items(ctx context.Context) ([]inventory.ItemView, error) {
+	var out []inventory.ItemView
+	err := lgs.Invoke[inventory.APIError](m.m, lgs.Op("items"), &out)
 	return out, err
 }
 

@@ -1,5 +1,6 @@
 import Plausible
 import LeanGoSpec.Core
+import LeanGoSpec.System
 import LeanGoSpec.Prop
 import LeanGoSpec.Derive
 import LeanGoSpec.Gen.Collect
@@ -314,9 +315,13 @@ where
       return acc.push n
     | _ => throwError "derive_hunt_gens: no generator for {ty}"
 
+/-- The config and operation types of `svc`, a `Service` or a `CallingService`. -/
 def serviceTypes (svc : Name) : MetaM (Expr × Expr) := do
+  let some info := (← getEnv).find? svc | throwError "unknown constant {svc}"
+  let (config, op) := if info.type.isConstOf ``CallingService
+    then (``CallingService.Config, ``CallingService.Op) else (``Service.Config, ``Service.Op)
   let field (f : Name) := whnfD (mkApp (Lean.mkConst f) (Lean.mkConst svc))
-  return (← field ``Service.Config, ← field ``Service.Op)
+  return (← field config, ← field op)
 
 /-- `derive_hunt_gens svc`: generators for every type `svc`'s config and operations reach. -/
 elab "derive_hunt_gens " svc:ident : command => do

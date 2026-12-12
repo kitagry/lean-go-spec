@@ -36,6 +36,10 @@ func (f faulty) Item(ctx context.Context, sku inventory.ItemID) (inventory.ItemV
 	return lgs.Call(f.n, isSpecErr, func() (inventory.ItemView, error) { return f.h.Item(ctx, sku) })
 }
 
+func (f faulty) Items(ctx context.Context) ([]inventory.ItemView, error) {
+	return lgs.Call(f.n, isSpecErr, func() ([]inventory.ItemView, error) { return f.h.Items(ctx) })
+}
+
 func (f faulty) Holds(ctx context.Context) ([]inventory.Hold, error) {
 	return lgs.Call(f.n, isSpecErr, func() ([]inventory.Hold, error) { return f.h.Holds(ctx) })
 }

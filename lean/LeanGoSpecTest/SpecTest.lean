@@ -1,5 +1,6 @@
 import LeanGoSpec
 import LeanGoSpec.Gen.Test
+import LeanGoSpec.Gen.SystemTest
 
 /-! Rendering `spec_gen_test.go` for the shapes the examples do not reach. -/
 
@@ -118,4 +119,10 @@ run_meta do
             "func drawTagged(t *rapid.T, refs *lgs.Refs, label string) (Tagged, any, bool)"] do
     unless contains out s do throwError "nested: no `{s}` in\n{out}"
 
+end SpecTestTest
+
+namespace SpecTestTest
+#guard usesPkg "x := payment.Amount" "payment"
+#guard !usesPkg "x := payment.Amount" "ment"
+#guard usesPkg "[]inventory.Line" "inventory"
 end SpecTestTest

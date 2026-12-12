@@ -119,7 +119,8 @@ partial def drawersFor (info : ServiceInfo) (tys : Array GoTy) (acc : Array Stri
     | .prim _ => acc
 
 /-- `var refTables`: the generated id types and their tables, so `refs.SeenIn`
-finds ids anywhere inside an answer. Empty when the service has no ids. -/
+finds ids anywhere inside an answer. Empty when the service has no ids. A
+callee's id types (`inventory.ItemID`) are left out. -/
 def renderRefTables (info : ServiceInfo) : String :=
   let ids := info.collected.decls.filterMap fun
     | .id target name => if name.contains '.' then none else some (target, name)

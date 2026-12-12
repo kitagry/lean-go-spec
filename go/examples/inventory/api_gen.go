@@ -15,6 +15,8 @@ type Handler interface {
 	// Give a hold back.
 	Release(ctx context.Context, key HoldKey) (ReleaseOutcome, error)
 	Item(ctx context.Context, sku ItemID) (ItemView, error)
+	// Every item, so tests can check that no stock is made or lost.
+	Items(ctx context.Context) ([]ItemView, error)
 	// The whole ledger of holds, so tests can check where the stock is.
 	Holds(ctx context.Context) ([]Hold, error)
 }

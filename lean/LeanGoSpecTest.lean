@@ -8,3 +8,4 @@ import LeanGoSpecTest.Hunt
 import LeanGoSpecTest.HuntSystem
 import LeanGoSpecTest.ServeSystem
 import LeanGoSpecTest.Inventory
+import LeanGoSpecTest.Store
