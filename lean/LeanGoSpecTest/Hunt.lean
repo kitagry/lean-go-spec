@@ -36,3 +36,37 @@ derive_hunt_gens Examples.Payment.service
   Examples.Payment.service.invariants 1000 1).isNone
 
 end HuntTest
+
+namespace HuntTest
+
+/-- A config no value satisfies: 0..20 never reaches 50. -/
+structure Big where
+  val : Nat
+  h : 50 ≤ val
+  deriving Api
+
+inductive NoErr | invalidInput
+  deriving Api
+
+inductive NoOp | noop
+  deriving Api
+
+@[api_service] def unconfigurable : Service where
+  name := "unconfigurable"
+  Config := Big
+  State := Unit
+  init _ := ()
+  Op := NoOp
+  Resp := fun _ => Unit
+  Error := NoErr
+  step s _ := .ok (s, ())
+  invariants := [inv "never" fun _ => false]
+
+derive_hunt_gens HuntTest.unconfigurable
+
+-- No scenario could be drawn, so "nothing broke" would be a lie: the count says so.
+#guard (huntSeedN unconfigurable (hunt_gens% HuntTest.unconfigurable)
+  unconfigurable.invariants 100 1).2 == 0
+#guard (huntSeedN service gens service.invariants 100 1).2 == 100
+
+end HuntTest

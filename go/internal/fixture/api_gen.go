@@ -12,4 +12,6 @@ import (
 type Handler interface {
 	Put(ctx context.Context, name Name, window Window) (ItemID, error)
 	List(ctx context.Context) ([]Item, error)
+	// The names of the items `ids` and `one` point at that exist, in order.
+	Pick(ctx context.Context, ids []ItemID, one *ItemID) ([]Name, error)
 }

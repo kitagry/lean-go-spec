@@ -36,15 +36,19 @@ inductive Err | invalidInput
 inductive Op
   | put (name : Name) (window : Window)
   | list
+  /-- The names of the items `ids` and `one` point at that exist, in order. -/
+  | pick (ids : List (Ref Item)) (one : Option (Ref Item))
   deriving Api
 
 abbrev Op.Resp : Op → Type
   | .put .. => Ref Item
   | .list => List Item
+  | .pick .. => List Name
 
 def step (s : List Item) : (op : Op) → Except Err (List Item × op.Resp)
   | .put name window => return (s ++ [⟨name, window, 0, [], none⟩], ⟨s.length⟩)
   | .list => return (s, s)
+  | .pick ids one => return (s, (ids ++ one.toList).filterMap fun r => (s[r.idx]?).map (·.name))
 
 @[api_service]
 def service : Service where

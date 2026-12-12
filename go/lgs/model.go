@@ -36,11 +36,14 @@ func StartModel(t testing.TB, path, specHash string) *Model {
 	return m
 }
 
-// Reset starts a new run with the raw (JSON) config.
-func (m *Model) Reset(t *rapid.T, config any) {
-	if _, err := m.p.Call(map[string]any{"$reset": config}); err != nil {
+// Reset starts a new run with the raw (JSON) config. It returns how many rows
+// of each table the config created (the ids 0..n-1 exist from the start).
+func (m *Model) Reset(t *rapid.T, config any) map[string]uint32 {
+	counts, err := m.ResetTo(config)
+	if err != nil {
 		t.Fatal(err)
 	}
+	return counts
 }
 
 // Op is an operation in the model's JSON form.
@@ -127,23 +130,6 @@ func describe(r Reply) string {
 // allFields lets cmp see the unexported fields of generated entities.
 var allFields = cmp.Exporter(func(reflect.Type) bool { return true })
 
-// Refs tracks the rows each Ref type can point at, so generators pick existing
-// ids (plus one that does not exist).
-type Refs struct{ n map[string]uint32 }
-
-// Seen records that id of table exists.
-func (r *Refs) Seen(table string, id uint32) {
-	if r.n == nil {
-		r.n = map[string]uint32{}
-	}
-	r.n[table] = max(r.n[table], id+1)
-}
-
-// Draw picks an existing id of table, or the next one that does not exist yet.
-func (r *Refs) Draw(t *rapid.T, table, label string) uint32 {
-	return rapid.Uint32Range(0, r.n[table]).Draw(t, label)
-}
-
 // NearBound draws from 0..small, and one time in ten bound or bound+1, so a
 // rule whose bound lies past the small range is tested too.
 func NearBound(t *rapid.T, label string, small, bound uint64) uint64 {
@@ -155,10 +141,17 @@ func NearBound(t *rapid.T, label string, small, bound uint64) uint64 {
 	return rapid.Uint64Range(0, small).Draw(t, label)
 }
 
-// ResetTo starts a new run with the raw (JSON) config, outside a rapid check.
-func (m *Model) ResetTo(config any) error {
-	_, err := m.p.Call(map[string]any{"$reset": config})
-	return err
+// ResetTo is Reset outside a rapid check.
+func (m *Model) ResetTo(config any) (map[string]uint32, error) {
+	r, err := m.p.Call(map[string]any{"$reset": config})
+	if err != nil {
+		return nil, err
+	}
+	var counts map[string]uint32
+	if err := json.Unmarshal(r.OK, &counts); err != nil {
+		return nil, fmt.Errorf("decode the model's answer to $reset %s: %w", r.OK, err)
+	}
+	return counts, nil
 }
 
 // Invoke sends op and decodes the answer into out (nil for an operation that
@@ -180,9 +173,6 @@ func Invoke[E APIError](m *Model, op any, out any) error {
 	}
 	return nil
 }
-
-// Count is how many rows of table the test has seen (ids 0..Count-1).
-func (r *Refs) Count(table string) uint32 { return r.n[table] }
 
 // SpecErr fails t when err is neither nil nor one of the spec's errors E.
 func SpecErr[E APIError](t *rapid.T, err error) {

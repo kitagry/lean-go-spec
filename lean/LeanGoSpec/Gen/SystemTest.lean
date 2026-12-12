@@ -62,16 +62,15 @@ def renderSystemTest (info : ServiceInfo) (sys : SystemInfo) (src : Name) (pkg :
     s!"\tsys := lgs.StartModel(t, lgs.ModelPath({goString model.env}, {goString model.exe}), systemSpecHash)\n" ++
     "\tctx := t.Context()\n\trapid.Check(t, func(t *rapid.T) {\n"
   if calleeInfo.config.isSome then throw s!"a callee with a config is not supported yet"
-  out := out ++ "\t\tif err := callee.Reset(); err != nil {\n\t\t\tt.Fatal(err)\n\t\t}\n" ++
+  out := out ++ "\t\tif _, err := callee.Reset(); err != nil {\n\t\t\tt.Fatal(err)\n\t\t}\n" ++
     "\t\tnet := lgs.NewNet(t)\n"
+  out := out ++ "\t\trefs := lgs.NewRefs(nil)\n"
   match info.config with
-  | some (.named n) =>
-    out := out ++ s!"\t\tconfig, _, ok := {drawFn n}(t, \"config\")\n" ++
+  | some ty =>
+    out := out ++ s!"\t\tconfig, _, ok := {← drawExpr info ty "\"config\""}\n" ++
       "\t\tif !ok {\n\t\t\tt.Skip(\"the config breaks its rules\")\n\t\t}\n"
-  | some ty => throw s!"no generator for the config type {ty.render}"
   | none => pure ()
-  out := out ++ s!"\t\th := newTestHandler({configArg}{calleeTest}.Faulty(callee, net))\n" ++
-    "\t\tvar refs lgs.Refs\n"
+  out := out ++ s!"\t\th := newTestHandler({configArg}{calleeTest}.Faulty(callee, net))\n"
   -- check: collect Obs as the sources say, and ask the system's model.
   out := out ++ "\t\tcheck := func(t *rapid.T) {\n"
   let mut inits := #[]
@@ -104,7 +103,7 @@ def renderSystemTest (info : ServiceInfo) (sys : SystemInfo) (src : Name) (pkg :
   out := out ++ "\t\tt.Repeat(map[string]func(*rapid.T){\n"
   for op in info.ops do
     out := out ++ s!"\t\t\t{goString op.ctor.getString!}: func(t *rapid.T) \{\n"
-    let (code, oks, _) ← renderArgs op (withRaw := false)
+    let (code, oks, _) ← renderArgs info op (withRaw := false)
     out := out ++ code
     unless oks.isEmpty do
       -- An argument its type cannot hold never reaches the Handler.
@@ -125,8 +124,7 @@ def renderSystemTest (info : ServiceInfo) (sys : SystemInfo) (src : Name) (pkg :
     out := out ++ "\t\t\t\tcheck(t)\n\t\t\t},\n"
   out := out ++ "\t\t\t\"deliverHeld\": func(t *rapid.T) {\n\t\t\t\tnet.DeliverHeld(t)\n\t\t\t\tcheck(t)\n\t\t\t},\n"
   out := out ++ "\t\t})\n\t})\n}\n\n"
-  let argTys := info.ops.foldl (init := info.config.toArray) fun acc op =>
-    acc ++ (op.args.filter (·.ref.isNone)).map (·.ty)
+  let argTys := info.ops.foldl (init := info.config.toArray) fun acc op => acc ++ op.args.map (·.ty)
   for n in drawersFor info argTys #[] do
     if let some d := findDecl info n then out := out ++ (← renderDraw info d)
   -- The drawers of the callee's types call its constructors.

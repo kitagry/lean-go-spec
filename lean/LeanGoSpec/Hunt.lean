@@ -154,10 +154,13 @@ partial def shrink (svc : Service) (g : svc.Gens) (invs : List (Inv svc.State))
   | none => (sc, v)
 
 /-- One seed: `cases` scenarios with sizes growing from 0 to 99 as Plausible's
-`checkIO` does. The first violation, shrunk. -/
-def huntSeed (svc : Service) (g : svc.Gens) (invs : List (Inv svc.State)) (cases seed : Nat) :
-    Option (Scenario svc × Violation) := Id.run do
+`checkIO` does. The first violation, shrunk, and how many scenarios could be
+drawn: a config generator that never satisfies its rules draws none, and then
+no violation means nothing. -/
+def huntSeedN (svc : Service) (g : svc.Gens) (invs : List (Inv svc.State)) (cases seed : Nat) :
+    Option (Scenario svc × Violation) × Nat := Id.run do
   let mut rng := mkStdGen seed
+  let mut drawn := 0
   for i in [0:cases] do
     let size := i * 100 / cases
     match ReaderT.run (StateT.run (genScenario g) (ULift.up rng)) (ULift.up size) with
@@ -166,9 +169,14 @@ def huntSeed (svc : Service) (g : svc.Gens) (invs : List (Inv svc.State)) (cases
     | .error _ => rng := (RandomGen.split rng).2; continue
     | .ok (sc, ⟨rng'⟩) =>
       rng := rng'
+      drawn := drawn + 1
       if let some v := check svc invs sc then
-        return some (shrink svc g invs sc v)
-  return none
+        return (some (shrink svc g invs sc v), drawn)
+  return (none, drawn)
+
+def huntSeed (svc : Service) (g : svc.Gens) (invs : List (Inv svc.State)) (cases seed : Nat) :
+    Option (Scenario svc × Violation) :=
+  (huntSeedN svc g invs cases seed).1
 
 /-! ## Printing -/
 
@@ -189,10 +197,12 @@ def report (svc : Service) (sc : Scenario svc) (v : Violation) : String :=
   s!"{v.inv} breaks after {v.after} operation(s)\n  config: {(Api.enc sc.config).compress}\n" ++
     String.join (ops.map (s!"  {·}\n"))
 
-def huntText (svc : Service) (g : svc.Gens) (cases : Nat) : String :=
-  match huntSeed svc g svc.invariants cases 1 with
-  | some (sc, v) => report svc sc v
-  | none => s!"no invariant broke in {cases} scenarios"
+def huntText (svc : Service) (g : svc.Gens) (cases : Nat) : Except String String :=
+  match huntSeedN svc g svc.invariants cases 1 with
+  | (some (sc, v), _) => .ok (report svc sc v)
+  | (none, 0) => .error s!"no scenario could be drawn in {cases} tries: the config's \
+      generator never satisfied its rules"
+  | (none, n) => .ok s!"no invariant broke in {n} scenarios"
 
 /-! ## Deriving the generators -/
 
@@ -347,6 +357,6 @@ macro_rules
         | `($id:ident) => `(hunt_gens% $id)
         | _ => Macro.throwError "#hunt: give the generators with `with` for a service that is not a constant"
     let n := n.getD (Syntax.mkNumLit "1000")
-    `(#eval IO.println (LeanGoSpec.Hunt.huntText $svc $g $n))
+    `(#eval do IO.println (← IO.ofExcept (LeanGoSpec.Hunt.huntText $svc $g $n)))
 
 end LeanGoSpec.Hunt

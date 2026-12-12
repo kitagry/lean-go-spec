@@ -10,7 +10,7 @@ import (
 	"github.com/kitagry/lean-go-spec/go/lgs"
 )
 
-const specHash = "18279025503605528397"
+const specHash = "990544018430246709"
 
 // Model is Examples.Reservation.service served by its Lean reference model, as a reservation.Handler.
 // An error that is not the spec's means the model process misbehaved.
@@ -24,7 +24,11 @@ func Start(t testing.TB) *Model {
 	return &Model{m: lgs.StartModel(t, lgs.ModelPath("RESERVATION_MODEL", "reservation-model"), specHash)}
 }
 
-func (m *Model) Reset(config reservation.Capacity) error { return m.m.ResetTo(config) }
+// Reset starts a new run. It returns how many rows of each table the config
+// created, by the Lean name of the row type.
+func (m *Model) Reset(config reservation.Capacity) (map[string]uint32, error) {
+	return m.m.ResetTo(config)
+}
 
 func (m *Model) Create(ctx context.Context, seats reservation.Seats) (reservation.ReservationID, error) {
 	var out reservation.ReservationID

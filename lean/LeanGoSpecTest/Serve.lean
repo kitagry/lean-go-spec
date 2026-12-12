@@ -21,11 +21,11 @@ def replies (lines : List String) : List String :=
     "{\"$tag\":\"create\",\"seats\":1}",
     "{\"$tag\":\"confirm\",\"id\":1}",
     "{\"$tag\":\"get\",\"id\":0}"] ==
-  ["{\"ok\":null}", "{\"ok\":0}", "{\"ok\":null}", "{\"ok\":1}", "{\"error\":\"soldOut\"}",
+  ["{\"ok\":{\"Examples.Reservation.Reservation\":0}}", "{\"ok\":0}", "{\"ok\":null}", "{\"ok\":1}", "{\"error\":\"soldOut\"}",
    "{\"ok\":{\"id\":0,\"seats\":1,\"status\":\"confirmed\"}}"]
 -- An argument that breaks an entity's rule is the spec's invalidInput.
 #guard replies ["{\"$reset\":1}", "{\"$tag\":\"create\",\"seats\":11}"] ==
-  ["{\"ok\":null}", "{\"error\":\"invalidInput\"}"]
+  ["{\"ok\":{\"Examples.Reservation.Reservation\":0}}", "{\"error\":\"invalidInput\"}"]
 -- Malformed messages and a missing reset are protocol errors.
 #guard (replies ["{\"$tag\":\"create\",\"seats\":1}"]).all (·.startsWith "{\"protocolError\"")
 #guard (replies ["{\"$reset\":1}", "{\"$tag\":\"nope\"}"]).getLast!.startsWith "{\"protocolError\""

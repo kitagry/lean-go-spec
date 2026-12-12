@@ -73,19 +73,49 @@ def renderEdge (bound : Nat) (ty : String) : String :=
 -- `bound + 1` would wrap to 0 in uint32, so the edge draw is left out.
 #guard contains (renderEdge (2 ^ 32 - 1) "uint32") "rapid.Uint32Range(0, 20)"
 
+structure Tagged where
+  rows : List (Ref Row)
+  pick : Option (Ref Row)
+  deriving Api
+
+inductive NestedOp | put (rows : List Holder) (t : Tagged) (o : Option Small)
+  deriving Api
+
+@[api_service] def nested : Service where
+  name := "nested"
+  Config := List Small
+  State := Unit
+  init _ := ()
+  Op := NestedOp
+  Resp := fun _ => Holder
+  Error := Err
+  step s _ := .ok (s, ⟨⟨0⟩⟩)
+
 #guard_msgs (drop info) in
 run_meta do
   let info ← collectService ``shadow
   let .ok out := renderSpecTest info `SpecTestTest "p" { exe := "x", env := "X" } "h"
     | throwError "shadow: render failed"
-  for s in ["m_, m_Raw, m_OK := drawSmall", "op_, op_Raw, op_OK := drawSmall",
-            "got_ := rapid.Bool()", "h.Put(ctx, m_, op_, got_)", "v_ := rapid.Uint32Range(0, 4)"] do
+  for s in ["m_, m_Raw, m_OK := drawSmall(t, refs, \"m\")", "op_, op_Raw, op_OK := drawSmall(t, refs, \"op\")",
+            "got_, got_Raw, _ := lgs.Value(rapid.Bool()", "h.Put(ctx, m_, op_, got_)",
+            "v_ := rapid.Uint32Range(0, 4)"] do
     unless contains out s do throwError "shadow: no `{s}` in\n{out}"
-  -- No operation takes a Ref, so a declared `refs` would be unused and fail to compile.
-  if contains out "refs" then throwError "shadow: declares refs without a Ref argument\n{out}"
+  -- A Ref inside a structure, a list or an option is drawn from the ids seen.
   let info ← collectService ``refField
-  match renderSpecTest info `SpecTestTest "p" { exe := "x", env := "X" } "h" with
-  | .ok _ => throwError "refField: rendered a drawer that calls an undefined drawRowID"
-  | .error e => unless contains e "Ref inside" do throwError "refField: {e}"
+  let .ok out := renderSpecTest info `SpecTestTest "p" { exe := "x", env := "X" } "h"
+    | throwError "refField: render failed"
+  for s in ["lgs.DrawRef[RowID](t, refs, \"SpecTestTest.Row\", label+\".row\")",
+            "reflect.TypeFor[RowID](): \"SpecTestTest.Row\""] do
+    unless contains out s do throwError "refField: no `{s}` in\n{out}"
+  let info ← collectService ``nested
+  let .ok out := renderSpecTest info `SpecTestTest "p" { exe := "x", env := "X" } "h"
+    | throwError "nested: render failed"
+  for s in ["config, configRaw, ok := lgs.DrawList(t, \"config\"",
+            "rows, rowsRaw, rowsOK := lgs.DrawList(t, \"rows\", func(t *rapid.T, label string) (Holder, any, bool) {",
+            "lgs.DrawOption(t, label+\".pick\", func(t *rapid.T, label string) (RowID, any, bool) {",
+            "o, oRaw, oOK := lgs.DrawOption(t, \"o\"",
+            "refs.SeenCounts(m.Reset(t, configRaw))", "refs.SeenIn(got)",
+            "func drawTagged(t *rapid.T, refs *lgs.Refs, label string) (Tagged, any, bool)"] do
+    unless contains out s do throwError "nested: no `{s}` in\n{out}"
 
 end SpecTestTest

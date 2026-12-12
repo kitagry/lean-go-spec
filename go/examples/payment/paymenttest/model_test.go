@@ -13,7 +13,7 @@ import (
 // talks to in place of a hand-written mock.
 func TestModelIsAHandler(t *testing.T) {
 	var h payment.Handler = paymenttest.Start(t)
-	if err := h.(*paymenttest.Model).Reset(); err != nil {
+	if _, err := h.(*paymenttest.Model).Reset(); err != nil {
 		t.Fatal(err)
 	}
 	ctx := t.Context()

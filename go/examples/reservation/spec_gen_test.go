@@ -3,6 +3,7 @@
 package reservation
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/kitagry/lean-go-spec/go/lgs"
@@ -15,22 +16,22 @@ import (
 //
 //	func newTestHandler(config Capacity) Handler
 
-const specHash = "18279025503605528397"
+const specHash = "990544018430246709"
 
 func TestSpec(t *testing.T) {
 	m := lgs.StartModel(t, lgs.ModelPath("RESERVATION_MODEL", "reservation-model"), specHash)
 	ctx := t.Context()
 	rapid.Check(t, func(t *rapid.T) {
-		config, configRaw, ok := drawCapacity(t, "config")
+		refs := lgs.NewRefs(refTables)
+		config, configRaw, ok := drawCapacity(t, refs, "config")
 		if !ok {
 			t.Skip("the config breaks its rules")
 		}
-		m.Reset(t, configRaw)
+		refs.SeenCounts(m.Reset(t, configRaw))
 		h := newTestHandler(config)
-		var refs lgs.Refs
 		t.Repeat(map[string]func(*rapid.T){
 			"create": func(t *rapid.T) {
-				seats, seatsRaw, seatsOK := drawSeats(t, "seats")
+				seats, seatsRaw, seatsOK := drawSeats(t, refs, "seats")
 				op := lgs.Op("create", "seats", seatsRaw)
 				if !(seatsOK) {
 					lgs.ExpectInvalid(t, m, op)
@@ -39,42 +40,49 @@ func TestSpec(t *testing.T) {
 				got, err := h.Create(ctx, seats)
 				lgs.Check[APIError](t, m, op, got, err)
 				if err == nil {
-					refs.Seen("Examples.Reservation.Reservation", uint32(got))
+					refs.SeenIn(got)
 				}
 			},
 			"confirm": func(t *rapid.T) {
-				id := ReservationID(refs.Draw(t, "Examples.Reservation.Reservation", "id"))
-				op := lgs.Op("confirm", "id", id)
+				id, idRaw, _ := lgs.DrawRef[ReservationID](t, refs, "Examples.Reservation.Reservation", "id")
+				op := lgs.Op("confirm", "id", idRaw)
 				lgs.CheckErr[APIError](t, m, op, h.Confirm(ctx, id))
 			},
 			"cancel": func(t *rapid.T) {
-				id := ReservationID(refs.Draw(t, "Examples.Reservation.Reservation", "id"))
-				op := lgs.Op("cancel", "id", id)
+				id, idRaw, _ := lgs.DrawRef[ReservationID](t, refs, "Examples.Reservation.Reservation", "id")
+				op := lgs.Op("cancel", "id", idRaw)
 				lgs.CheckErr[APIError](t, m, op, h.Cancel(ctx, id))
 			},
 			"refund": func(t *rapid.T) {
-				id := ReservationID(refs.Draw(t, "Examples.Reservation.Reservation", "id"))
-				op := lgs.Op("refund", "id", id)
+				id, idRaw, _ := lgs.DrawRef[ReservationID](t, refs, "Examples.Reservation.Reservation", "id")
+				op := lgs.Op("refund", "id", idRaw)
 				lgs.CheckErr[APIError](t, m, op, h.Refund(ctx, id))
 			},
 			"get": func(t *rapid.T) {
-				id := ReservationID(refs.Draw(t, "Examples.Reservation.Reservation", "id"))
-				op := lgs.Op("get", "id", id)
+				id, idRaw, _ := lgs.DrawRef[ReservationID](t, refs, "Examples.Reservation.Reservation", "id")
+				op := lgs.Op("get", "id", idRaw)
 				got, err := h.Get(ctx, id)
 				lgs.Check[APIError](t, m, op, got, err)
+				if err == nil {
+					refs.SeenIn(got)
+				}
 			},
 		})
 	})
 }
 
-func drawCapacity(t *rapid.T, label string) (Capacity, any, bool) {
+func drawCapacity(t *rapid.T, refs *lgs.Refs, label string) (Capacity, any, bool) {
 	val := uint32(lgs.NearBound(t, label+".val", 20, 1000))
 	v, err := NewCapacity(val)
 	return v, val, err == nil
 }
 
-func drawSeats(t *rapid.T, label string) (Seats, any, bool) {
+func drawSeats(t *rapid.T, refs *lgs.Refs, label string) (Seats, any, bool) {
 	val := rapid.Uint32Range(0, 11).Draw(t, label+".val")
 	v, err := NewSeats(val)
 	return v, val, err == nil
+}
+
+var refTables = map[reflect.Type]string{
+	reflect.TypeFor[ReservationID](): "Examples.Reservation.Reservation",
 }

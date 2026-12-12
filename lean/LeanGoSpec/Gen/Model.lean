@@ -35,6 +35,10 @@ def opResults (pkg : String) (op : GoOp) : String :=
   | some r => s!"({(r.qualify pkg).render}, error)"
   | none => "error"
 
+def resetDoc : String :=
+  "// Reset starts a new run. It returns how many rows of each table the config\n" ++
+  "// created, by the Lean name of the row type.\n"
+
 def renderModel (info : ServiceInfo) (src : Name) (pkg pkgPath : String) (model : ModelExe)
     (hash : String) : String := Id.run do
   let mut out := header src s!"{pkg}test"
@@ -49,9 +53,9 @@ def renderModel (info : ServiceInfo) (src : Name) (pkg pkgPath : String) (model 
     s!"\treturn &Model\{m: lgs.StartModel(t, lgs.ModelPath({goString model.env}, {goString model.exe}), specHash)}\n}\n\n"
   match info.config with
   | some ty =>
-    out := out ++ s!"func (m *Model) Reset(config {(ty.qualify pkg).render}) error \{ return m.m.ResetTo(config) }\n\n"
+    out := out ++ resetDoc ++ s!"func (m *Model) Reset(config {(ty.qualify pkg).render}) (map[string]uint32, error) \{ return m.m.ResetTo(config) }\n\n"
   | none =>
-    out := out ++ "func (m *Model) Reset() error { return m.m.ResetTo(nil) }\n\n"
+    out := out ++ resetDoc ++ "func (m *Model) Reset() (map[string]uint32, error) { return m.m.ResetTo(nil) }\n\n"
   for op in info.ops do
     let kvs := op.args.toList.map fun a => s!"{goString a.lean.toString}, {adapterLocal pkg a.lean}"
     let opExpr := s!"lgs.Op({", ".intercalate (goString op.ctor.getString! :: kvs)})"

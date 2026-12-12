@@ -46,4 +46,4 @@ def main : IO Unit := do
     let invLabel := if inv.isEmpty then "all" else inv
     IO.println s!"| {label} | {invLabel} | {" | ".intercalate cells.toList} |"
   for (label, h) in [("(a)", ({ a := true } : Shop.Holes)), ("(b)", { b := true }), ("(c)", { c := true })] do
-    IO.println s!"\n{label}: {huntText (Shop.system h).toService (gens h) 1000}"
+    IO.println s!"\n{label}: {← IO.ofExcept (huntText (Shop.system h).toService (gens h) 1000)}"

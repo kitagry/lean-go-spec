@@ -18,19 +18,19 @@ import (
 //
 //	func newTestHandler(payment PaymentClient) Handler
 
-const systemSpecHash = "700637790940842343"
+const systemSpecHash = "12677491787898966067"
 
 func TestSystem(t *testing.T) {
 	callee := paymenttest.Start(t)
 	sys := lgs.StartModel(t, lgs.ModelPath("SHOP_MODEL", "shop-model"), systemSpecHash)
 	ctx := t.Context()
 	rapid.Check(t, func(t *rapid.T) {
-		if err := callee.Reset(); err != nil {
+		if _, err := callee.Reset(); err != nil {
 			t.Fatal(err)
 		}
 		net := lgs.NewNet(t)
+		refs := lgs.NewRefs(nil)
 		h := newTestHandler(paymenttest.Faulty(callee, net))
-		var refs lgs.Refs
 		check := func(t *rapid.T) {
 			obs := Obs{Reservations: []ResView{}}
 			for id := range refs.Count("Examples.Shop.Reservation.Res") {
@@ -49,7 +49,7 @@ func TestSystem(t *testing.T) {
 		}
 		t.Repeat(map[string]func(*rapid.T){
 			"create": func(t *rapid.T) {
-				amount, _, amountOK := drawpaymentAmount(t, "amount")
+				amount, _, amountOK := drawpaymentAmount(t, refs, "amount")
 				if !(amountOK) {
 					return
 				}
@@ -61,22 +61,22 @@ func TestSystem(t *testing.T) {
 				check(t)
 			},
 			"confirm": func(t *rapid.T) {
-				id := ResID(refs.Draw(t, "Examples.Shop.Reservation.Res", "id"))
+				id, _, _ := lgs.DrawRef[ResID](t, refs, "Examples.Shop.Reservation.Res", "id")
 				lgs.SpecErr[APIError](t, h.Confirm(ctx, id))
 				check(t)
 			},
 			"cancel": func(t *rapid.T) {
-				id := ResID(refs.Draw(t, "Examples.Shop.Reservation.Res", "id"))
+				id, _, _ := lgs.DrawRef[ResID](t, refs, "Examples.Shop.Reservation.Res", "id")
 				lgs.SpecErr[APIError](t, h.Cancel(ctx, id))
 				check(t)
 			},
 			"refund": func(t *rapid.T) {
-				id := ResID(refs.Draw(t, "Examples.Shop.Reservation.Res", "id"))
+				id, _, _ := lgs.DrawRef[ResID](t, refs, "Examples.Shop.Reservation.Res", "id")
 				lgs.SpecErr[APIError](t, h.Refund(ctx, id))
 				check(t)
 			},
 			"get": func(t *rapid.T) {
-				id := ResID(refs.Draw(t, "Examples.Shop.Reservation.Res", "id"))
+				id, _, _ := lgs.DrawRef[ResID](t, refs, "Examples.Shop.Reservation.Res", "id")
 				_, err := h.Get(ctx, id)
 				lgs.SpecErr[APIError](t, err)
 				check(t)
@@ -89,7 +89,7 @@ func TestSystem(t *testing.T) {
 	})
 }
 
-func drawpaymentAmount(t *rapid.T, label string) (payment.Amount, any, bool) {
+func drawpaymentAmount(t *rapid.T, refs *lgs.Refs, label string) (payment.Amount, any, bool) {
 	val := uint32(lgs.NearBound(t, label+".val", 20, 100))
 	v, err := payment.NewAmount(val)
 	return v, val, err == nil

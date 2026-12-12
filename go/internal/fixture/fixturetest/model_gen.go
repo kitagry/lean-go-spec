@@ -10,7 +10,7 @@ import (
 	"github.com/kitagry/lean-go-spec/go/lgs"
 )
 
-const specHash = "9266063271309102119"
+const specHash = "16433113574232464909"
 
 // Model is Fixture.service served by its Lean reference model, as a fixture.Handler.
 // An error that is not the spec's means the model process misbehaved.
@@ -24,7 +24,9 @@ func Start(t testing.TB) *Model {
 	return &Model{m: lgs.StartModel(t, lgs.ModelPath("FIXTURE_MODEL", "fixture-model"), specHash)}
 }
 
-func (m *Model) Reset() error { return m.m.ResetTo(nil) }
+// Reset starts a new run. It returns how many rows of each table the config
+// created, by the Lean name of the row type.
+func (m *Model) Reset() (map[string]uint32, error) { return m.m.ResetTo(nil) }
 
 func (m *Model) Put(ctx context.Context, name fixture.Name, window fixture.Window) (fixture.ItemID, error) {
 	var out fixture.ItemID
@@ -35,5 +37,11 @@ func (m *Model) Put(ctx context.Context, name fixture.Name, window fixture.Windo
 func (m *Model) List(ctx context.Context) ([]fixture.Item, error) {
 	var out []fixture.Item
 	err := lgs.Invoke[fixture.Err](m.m, lgs.Op("list"), &out)
+	return out, err
+}
+
+func (m *Model) Pick(ctx context.Context, ids []fixture.ItemID, one *fixture.ItemID) ([]fixture.Name, error) {
+	var out []fixture.Name
+	err := lgs.Invoke[fixture.Err](m.m, lgs.Op("pick", "ids", ids, "one", one), &out)
 	return out, err
 }

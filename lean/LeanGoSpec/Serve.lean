@@ -8,7 +8,8 @@ JSON Lines on stdin/stdout, one reply per request:
 - `{"$hello":{}}` → `{"ok":{"specHash":"..."}}`. The generated Go code embeds
   the hash it was generated from and stops when the two differ, so a spec
   edited without rebuilding the CLI (or regenerating Go) is caught.
-- `{"$reset":<Config>}` → `{"ok":null}`: start a new run.
+- `{"$reset":<Config>}` → `{"ok":{<table>:<rows>,...}}`: start a new run. The
+  answer is how many rows of each table the config created.
 - an `Op` → `{"ok":<Resp op>}` or `{"error":<Error>}`. An argument that breaks
   an entity's rule is answered with the spec's `invalidInput`.
 - anything malformed → `{"protocolError":"..."}`.
@@ -50,7 +51,10 @@ def handleLine (svc : Service) (hash : String) (st : Option svc.State) (line : S
     else match j.getObjVal? "$reset" with
     | .ok c =>
       match (Api.dec c : Except DecodeError svc.Config) with
-      | .ok c => (some (svc.init c), Json.mkObj [("ok", .null)])
+      | .ok c =>
+        let st := svc.init c
+        let counts := (svc.tables st).map fun (t, n) => (t, toJson n)
+        (some st, Json.mkObj [("ok", Json.mkObj counts)])
       | .error (.shape m) | .error (.invalid m) => (st, protocolError s!"$reset: {m}")
     | .error _ =>
       match st with

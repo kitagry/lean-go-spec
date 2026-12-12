@@ -7,3 +7,4 @@ import LeanGoSpecTest.SpecTest
 import LeanGoSpecTest.Hunt
 import LeanGoSpecTest.HuntSystem
 import LeanGoSpecTest.ServeSystem
+import LeanGoSpecTest.Inventory

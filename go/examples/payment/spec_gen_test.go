@@ -15,18 +15,19 @@ import (
 //
 //	func newTestHandler() Handler
 
-const specHash = "7554032888135322850"
+const specHash = "10745288870332920300"
 
 func TestSpec(t *testing.T) {
 	m := lgs.StartModel(t, lgs.ModelPath("PAYMENT_MODEL", "payment-model"), specHash)
 	ctx := t.Context()
 	rapid.Check(t, func(t *rapid.T) {
-		m.Reset(t, nil)
+		refs := lgs.NewRefs(nil)
+		refs.SeenCounts(m.Reset(t, nil))
 		h := newTestHandler()
 		t.Repeat(map[string]func(*rapid.T){
 			"charge": func(t *rapid.T) {
-				key, keyRaw, keyOK := drawKey(t, "key")
-				amount, amountRaw, amountOK := drawAmount(t, "amount")
+				key, keyRaw, keyOK := drawKey(t, refs, "key")
+				amount, amountRaw, amountOK := drawAmount(t, refs, "amount")
 				op := lgs.Op("charge", "key", keyRaw, "amount", amountRaw)
 				if !(keyOK && amountOK) {
 					lgs.ExpectInvalid(t, m, op)
@@ -36,7 +37,7 @@ func TestSpec(t *testing.T) {
 				lgs.Check[APIError](t, m, op, got, err)
 			},
 			"refund": func(t *rapid.T) {
-				key, keyRaw, keyOK := drawKey(t, "key")
+				key, keyRaw, keyOK := drawKey(t, refs, "key")
 				op := lgs.Op("refund", "key", keyRaw)
 				if !(keyOK) {
 					lgs.ExpectInvalid(t, m, op)
@@ -54,18 +55,26 @@ func TestSpec(t *testing.T) {
 	})
 }
 
-func drawKey(t *rapid.T, label string) (Key, any, bool) {
+func drawKey(t *rapid.T, refs *lgs.Refs, label string) (Key, any, bool) {
 	var v Key
 	raw := map[string]any{}
 	ok := true
-	v.Res = rapid.Uint64Range(0, 3).Draw(t, label+".res")
-	raw["res"] = v.Res
-	v.Attempt = rapid.Uint64Range(0, 3).Draw(t, label+".attempt")
-	raw["attempt"] = v.Attempt
+	{
+		x, xr, xok := lgs.Value(rapid.Uint64Range(0, 3).Draw(t, label+".res"))
+		v.Res = x
+		raw["res"] = xr
+		ok = ok && xok
+	}
+	{
+		x, xr, xok := lgs.Value(rapid.Uint64Range(0, 3).Draw(t, label+".attempt"))
+		v.Attempt = x
+		raw["attempt"] = xr
+		ok = ok && xok
+	}
 	return v, raw, ok
 }
 
-func drawAmount(t *rapid.T, label string) (Amount, any, bool) {
+func drawAmount(t *rapid.T, refs *lgs.Refs, label string) (Amount, any, bool) {
 	val := uint32(lgs.NearBound(t, label+".val", 20, 100))
 	v, err := NewAmount(val)
 	return v, val, err == nil

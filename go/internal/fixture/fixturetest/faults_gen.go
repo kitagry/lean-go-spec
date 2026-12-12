@@ -31,3 +31,7 @@ func (f faulty) Put(ctx context.Context, name fixture.Name, window fixture.Windo
 func (f faulty) List(ctx context.Context) ([]fixture.Item, error) {
 	return lgs.Call(f.n, isSpecErr, func() ([]fixture.Item, error) { return f.h.List(ctx) })
 }
+
+func (f faulty) Pick(ctx context.Context, ids []fixture.ItemID, one *fixture.ItemID) ([]fixture.Name, error) {
+	return lgs.Call(f.n, isSpecErr, func() ([]fixture.Name, error) { return f.h.Pick(ctx, ids, one) })
+}

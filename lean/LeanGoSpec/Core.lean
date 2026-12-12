@@ -1,3 +1,4 @@
+import Lean.Elab.Tactic
 import LeanGoSpec.Json
 
 /-!
@@ -57,6 +58,30 @@ end LeanGoSpec
 
 namespace LeanGoSpec
 
+open Lean Elab Tactic Meta in
+/-- Proves `σ → List (String × Nat)`: the size of every `Table α` field of the
+state, named by `α`. The tests read it after a reset to know which rows a
+config created (they exist before any operation returns their ids). -/
+elab "table_counts" : tactic => withMainContext do
+  let goal ← getMainGoal
+  let ty ← instantiateMVars (← goal.getType)
+  let .forallE _ σ _ _ := ty | throwError "table_counts: expected a function type, got {ty}"
+  let σ ← whnfR (← instantiateMVars σ)
+  let entryTy ← mkAppM ``Prod #[mkConst ``String, mkConst ``Nat]
+  let val ← withLocalDeclD `s σ fun s => do
+    let mut entries : Array Expr := #[]
+    if let .const n _ := σ.getAppFn then
+      if isStructure (← getEnv) n then
+        for f in getStructureFields (← getEnv) n do
+          let proj ← mkProjection s f
+          let pty ← whnfR (← inferType proj)
+          if pty.isAppOfArity ``Table 1 then
+            if let .const row _ := (pty.getArg! 0).getAppFn then
+              entries := entries.push
+                (← mkAppM ``Prod.mk #[mkStrLit row.toString, ← mkAppM ``Table.size #[proj]])
+    mkLambdaFVars #[s] (← mkListLit entryTy entries.toList)
+  goal.assign val
+
 /-- One service of a spec: its API (`Op`, with the result type `Resp op` of
 each operation, and `Error`) and its model (`init` and `step`). The codegen
 reaches every Go type from here, so types the API does not mention (the state,
@@ -73,6 +98,8 @@ structure Service where
   /-- An error leaves the state unchanged, as an API that rejects a request would. -/
   step : State → (op : Op) → Except Error (State × Resp op)
   invariants : List (Inv State) := []
+  /-- The size of each table, named by its row type. Derived from `State`. -/
+  tables : State → List (String × Nat) := by table_counts
   [configApi : Api Config]
   [opApi : Api Op]
   [errorApi : Api Error]

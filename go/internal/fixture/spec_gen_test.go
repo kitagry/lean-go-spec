@@ -3,6 +3,7 @@
 package fixture
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/kitagry/lean-go-spec/go/lgs"
@@ -15,18 +16,19 @@ import (
 //
 //	func newTestHandler() Handler
 
-const specHash = "9266063271309102119"
+const specHash = "16433113574232464909"
 
 func TestSpec(t *testing.T) {
 	m := lgs.StartModel(t, lgs.ModelPath("FIXTURE_MODEL", "fixture-model"), specHash)
 	ctx := t.Context()
 	rapid.Check(t, func(t *rapid.T) {
-		m.Reset(t, nil)
+		refs := lgs.NewRefs(refTables)
+		refs.SeenCounts(m.Reset(t, nil))
 		h := newTestHandler()
 		t.Repeat(map[string]func(*rapid.T){
 			"put": func(t *rapid.T) {
-				name, nameRaw, nameOK := drawName(t, "name")
-				window, windowRaw, windowOK := drawWindow(t, "window")
+				name, nameRaw, nameOK := drawName(t, refs, "name")
+				window, windowRaw, windowOK := drawWindow(t, refs, "window")
 				op := lgs.Op("put", "name", nameRaw, "window", windowRaw)
 				if !(nameOK && windowOK) {
 					lgs.ExpectInvalid(t, m, op)
@@ -34,25 +36,53 @@ func TestSpec(t *testing.T) {
 				}
 				got, err := h.Put(ctx, name, window)
 				lgs.Check[Err](t, m, op, got, err)
+				if err == nil {
+					refs.SeenIn(got)
+				}
 			},
 			"list": func(t *rapid.T) {
 				op := lgs.Op("list")
 				got, err := h.List(ctx)
 				lgs.Check[Err](t, m, op, got, err)
+				if err == nil {
+					refs.SeenIn(got)
+				}
+			},
+			"pick": func(t *rapid.T) {
+				ids, idsRaw, idsOK := lgs.DrawList(t, "ids", func(t *rapid.T, label string) (ItemID, any, bool) {
+					return lgs.DrawRef[ItemID](t, refs, "Fixture.Item", label)
+				})
+				one, oneRaw, oneOK := lgs.DrawOption(t, "one", func(t *rapid.T, label string) (ItemID, any, bool) {
+					return lgs.DrawRef[ItemID](t, refs, "Fixture.Item", label)
+				})
+				op := lgs.Op("pick", "ids", idsRaw, "one", oneRaw)
+				if !(idsOK && oneOK) {
+					lgs.ExpectInvalid(t, m, op)
+					return
+				}
+				got, err := h.Pick(ctx, ids, one)
+				lgs.Check[Err](t, m, op, got, err)
+				if err == nil {
+					refs.SeenIn(got)
+				}
 			},
 		})
 	})
 }
 
-func drawName(t *rapid.T, label string) (Name, any, bool) {
+func drawName(t *rapid.T, refs *lgs.Refs, label string) (Name, any, bool) {
 	s := rapid.StringOfN(rapid.RuneFrom([]rune("aあ")), 0, 6, -1).Draw(t, label+".s")
 	v, err := NewName(s)
 	return v, s, err == nil
 }
 
-func drawWindow(t *rapid.T, label string) (Window, any, bool) {
+func drawWindow(t *rapid.T, refs *lgs.Refs, label string) (Window, any, bool) {
 	lo := rapid.Uint64Range(0, 20).Draw(t, label+".lo")
 	hi := uint64(lgs.NearBound(t, label+".hi", 20, 99))
 	v, err := NewWindow(lo, hi)
 	return v, map[string]any{"lo": lo, "hi": hi}, err == nil
+}
+
+var refTables = map[reflect.Type]string{
+	reflect.TypeFor[ItemID](): "Fixture.Item",
 }

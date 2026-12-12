@@ -10,7 +10,7 @@ import (
 	"github.com/kitagry/lean-go-spec/go/lgs"
 )
 
-const specHash = "7554032888135322850"
+const specHash = "10745288870332920300"
 
 // Model is Examples.Payment.service served by its Lean reference model, as a payment.Handler.
 // An error that is not the spec's means the model process misbehaved.
@@ -24,7 +24,9 @@ func Start(t testing.TB) *Model {
 	return &Model{m: lgs.StartModel(t, lgs.ModelPath("PAYMENT_MODEL", "payment-model"), specHash)}
 }
 
-func (m *Model) Reset() error { return m.m.ResetTo(nil) }
+// Reset starts a new run. It returns how many rows of each table the config
+// created, by the Lean name of the row type.
+func (m *Model) Reset() (map[string]uint32, error) { return m.m.ResetTo(nil) }
 
 func (m *Model) Charge(ctx context.Context, key payment.Key, amount payment.Amount) (uint64, error) {
 	var out uint64

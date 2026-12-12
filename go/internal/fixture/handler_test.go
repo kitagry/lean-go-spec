@@ -15,3 +15,16 @@ func (m *memory) Put(_ context.Context, name Name, window Window) (ItemID, error
 func (m *memory) List(context.Context) ([]Item, error) {
 	return append([]Item{}, m.items...), nil
 }
+
+func (m *memory) Pick(_ context.Context, ids []ItemID, one *ItemID) ([]Name, error) {
+	if one != nil {
+		ids = append(ids, *one)
+	}
+	names := []Name{}
+	for _, id := range ids {
+		if int(id) < len(m.items) {
+			names = append(names, m.items[id].Name)
+		}
+	}
+	return names, nil
+}
