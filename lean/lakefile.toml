@@ -40,3 +40,6 @@ name = "ComposeHunt"
 [[lean_exe]]
 name = "composehunt"
 root = "ComposeHuntMain"
+
+[[lean_lib]]
+name = "ComposeProof"

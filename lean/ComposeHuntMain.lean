@@ -1,5 +1,6 @@
 import ComposeHunt.Rate
 import ComposeHunt.Exhaustive
+import ComposeHunt.Strengthen
 open Compose Plausible
 
 def holeSets : List (String × Holes) := [
@@ -55,4 +56,8 @@ def main (args : List String) : IO Unit := do
   | ["rate"] => rateTable 50
   | ["mix"] => mixTable 50
   | ["shortest", n] => shortestTable n.toNat!
-  | _ => IO.println "usage: composehunt rate | mix | shortest <maxLen>"
+  | ["sinv", n] =>
+    for (name, h) in holeSets do
+      let (r, tried) := shortest h (fun s => sinv s && decide (Inv s)) n.toNat!
+      IO.println s!"- {name} ({tried} tried): {match r with | some evs => repr evs |>.pretty 200 | none => "holds"}"
+  | _ => IO.println "usage: composehunt rate | mix | shortest <maxLen> | sinv <maxLen>"
