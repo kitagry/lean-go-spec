@@ -102,8 +102,16 @@ def validationError : String :=
   "type ValidationError struct {\n\tType string\n\t// Rule is the field and its proposition, as in the Lean source.\n\tRule string\n\tValue any\n}\n\n" ++
   "func (e *ValidationError) Error() string {\n\treturn fmt.Sprintf(\"%s: %v violates %s\", e.Type, e.Value, e.Rule)\n}\n\n"
 
-def renderTypes (info : ServiceInfo) (src : Name) (pkg : String) : String := Id.run do
-  let decls := info.collected.decls
+/-- The callee a caller calls: the alias name, the Go package and its import path. -/
+structure CalleePkg where
+  client : String
+  pkg : String
+  path : String
+
+def renderTypes (info : ServiceInfo) (src : Name) (pkg : String) (callee : Option CalleePkg := none) :
+    String := Id.run do
+  -- The callee's types are declared in the callee's package.
+  let decls := info.collected.decls.filter (!·.goName.contains '.')
   let entities := decls.filter (· matches .entity ..)
   let strLen := entities.any fun
     | .entity _ _ _ _ rules => rules.any (·.expr.usesStrLen)
@@ -112,16 +120,34 @@ def renderTypes (info : ServiceInfo) (src : Name) (pkg : String) : String := Id.
   let imports :=
     (if needsJson then ["encoding/json/v2", "fmt"] else []) ++
     (if strLen then ["unicode/utf8"] else [])
-  let mut out := header src pkg imports
+  let mut body := ""
   unless info.collected.consts.isEmpty do
-    out := out ++ "const (\n" ++
+    body := body ++ "const (\n" ++
       String.join (info.collected.consts.map fun (n, v) => s!"\t{n} = {v}\n").toList ++ ")\n\n"
-  unless entities.isEmpty do out := out ++ validationError
-  for d in decls do out := out ++ renderDecl info.error d
-  return out
+  unless entities.isEmpty do body := body ++ validationError
+  for d in decls do body := body ++ renderDecl info.error d
+  -- The callee's package, when a type here has a field of one of its types.
+  -- Looking at the field types, not the body, so a doc comment mentioning
+  -- `payment.` does not add an unused import.
+  let fieldTys := decls.flatMap fun
+    | .entity _ _ _ fs _ | .struct _ _ _ fs => fs.map (·.ty.render)
+    | _ => #[]
+  let calleeImport := match callee with
+    | some c => if fieldTys.any (fun t => (t.splitOn s!"{c.pkg}.").length > 1) then [c.path] else []
+    | none => []
+  return header src pkg (imports ++ calleeImport) ++ body
 
-def renderAPI (info : ServiceInfo) (src : Name) (pkg : String) : String := Id.run do
-  let mut out := header src pkg ["context"]
+def renderAPI (info : ServiceInfo) (src : Name) (pkg : String) (callee : Option CalleePkg := none) :
+    String := Id.run do
+  let mut out := header src pkg ("context" :: (callee.map (·.path)).toList)
+  if let some c := callee then
+    out := out ++ s!"// {c.client} is what this service calls: the whole API of {c.pkg} (rule 8).
+" ++
+      s!"// An error that is not a {c.pkg}.APIError means the outcome is unknown (a timeout).
+" ++
+      s!"type {c.client} = {c.pkg}.Handler
+
+"
   out := out ++ s!"// Handler is the API of {info.decl}, one method per operation.\n" ++
     s!"// A method returns {info.error} values for the errors of the spec; any other error\n" ++
     "// means the call itself failed.\ntype Handler interface {\n"

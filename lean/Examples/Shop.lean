@@ -65,6 +65,7 @@ def system (h : Holes) : System where
     inv "J1 atMostOneCharge" atMostOneCharge,
     inv "J2 chargedOnlyIfPaid" chargedOnlyIfPaid,
     inv "J3 confirmedIsCharged" confirmedIsCharged ]
+  sources := [("reservations", .callerEach "get"), ("ledger", .callee "ledger")]
 
 @[api_system] def shop : System := system {}
 

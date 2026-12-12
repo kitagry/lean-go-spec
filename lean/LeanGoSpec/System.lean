@@ -47,6 +47,16 @@ with declared delivery properties is where asynchronous calls would go. -/
 inductive Channel where
   | rpc
 
+/-- How the Go test of the caller collects one field of `Obs`. Rule 4: through
+the read operations, which is all a test can see. -/
+inductive Source where
+  /-- Call the caller's operation `op` (it takes one `Ref`) on every id the test
+  has seen, and collect the answers. -/
+  | callerEach (op : String)
+  /-- Call the callee's operation `op` (it takes no argument) once, on the
+  callee's reference model. -/
+  | callee (op : String)
+
 /-- A caller, the callee it calls, and the invariants of the two together,
 stated on what both sides let tests observe (`Obs`). -/
 structure System where
@@ -58,6 +68,9 @@ structure System where
   Obs : Type
   observe : caller.State → callee.State → Obs
   invariants : List (Inv Obs) := []
+  /-- For each field of `Obs`, how the Go test collects it. They must agree with
+  `observe`, which is how the hole hunt collects it. -/
+  sources : List (String × Source) := []
   [obsApi : Api Obs]
 
 namespace System

@@ -17,6 +17,15 @@ namespace LeanGoSpec.Gen
 
 open Lean
 
+/-- `draw<T>` for a Go type name, also for a callee's (`payment.Amount`). -/
+def drawFn (name : String) : String := "draw" ++ name.replace "." ""
+
+/-- `New<T>`, in the callee's package for a callee's type. -/
+def newFn (name : String) : String :=
+  match name.splitOn "." with
+  | [pkg, ty] => s!"{pkg}.New{ty}"
+  | _ => s!"New{name}"
+
 def findDecl (info : ServiceInfo) (goName : String) : Option GoDecl :=
   info.collected.decls.find? fun
     | .entity _ n .. | .enum _ n .. | .struct _ n .. | .id _ n => n == goName
@@ -24,7 +33,9 @@ def findDecl (info : ServiceInfo) (goName : String) : Option GoDecl :=
 /-- Names the generated test declares itself. An argument or entity field with
 one of these names would shadow it (or redeclare it) and the test would not compile. -/
 def testNames : List String :=
-  ["t", "m", "h", "ctx", "refs", "op", "got", "err", "v", "label", "lgs", "rapid"]
+  ["t", "m", "h", "ctx", "refs", "op", "got", "err", "v", "label", "lgs", "rapid",
+   -- The system test's (`renderSystemTest`).
+   "check", "net", "callee", "sys", "obs"]
 
 /-- A Go local for an argument or entity field in the generated test. -/
 def testLocal (n : Name) : String :=
@@ -43,7 +54,7 @@ def drawPrim (ty : GoTy) (hi : Nat) (label : String) : Except String String :=
 /-- `draw<T>(t, label) (T, any, bool)`: a value, its raw JSON form, and whether it is valid. -/
 def renderDraw (info : ServiceInfo) : GoDecl → Except String String
   | .entity _ name _ fields rules => do
-    let mut out := s!"func draw{name}(t *rapid.T, label string) ({name}, any, bool) \{\n"
+    let mut out := s!"func {drawFn name}(t *rapid.T, label string) ({name}, any, bool) \{\n"
     for f in fields do
       let label := s!"label+\".{f.lean}\""
       let hi := drawBound f.lean rules
@@ -62,10 +73,10 @@ def renderDraw (info : ServiceInfo) : GoDecl → Except String String
     let raw := if fields.size == 1 then testLocal fields[0]!.lean
       else "map[string]any{" ++ ", ".intercalate (fields.map fun f =>
         s!"{goString f.lean.toString}: {testLocal f.lean}").toList ++ "}"
-    out := out ++ s!"\tv, err := New{name}({args})\n\treturn v, {raw}, err == nil\n}\n\n"
+    out := out ++ s!"\tv, err := {newFn name}({args})\n\treturn v, {raw}, err == nil\n}\n\n"
     return out
   | .struct _ name _ fields => do
-    let mut out := s!"func draw{name}(t *rapid.T, label string) ({name}, any, bool) \{\n"
+    let mut out := s!"func {drawFn name}(t *rapid.T, label string) ({name}, any, bool) \{\n"
     out := out ++ s!"\tvar v {name}\n\traw := map[string]any\{}\n\tok := true\n"
     for f in fields do
       match f.ty with
@@ -73,13 +84,13 @@ def renderDraw (info : ServiceInfo) : GoDecl → Except String String
         -- A drawer cannot see the ids the run has seen, which only the test body tracks.
         if let some (.id ..) := findDecl info n then
           throw s!"no generator for {name}.{f.lean}: a Ref inside a structure argument"
-        out := out ++ s!"\tif x, r, fok := draw{n}(t, label+\".{f.lean}\"); fok \{\n\t\tv.{f.go} = x\n\t\traw[{goString f.lean.toString}] = r\n\t} else \{\n\t\traw[{goString f.lean.toString}] = r\n\t\tok = false\n\t}\n"
+        out := out ++ s!"\tif x, r, fok := {drawFn n}(t, label+\".{f.lean}\"); fok \{\n\t\tv.{f.go} = x\n\t\traw[{goString f.lean.toString}] = r\n\t} else \{\n\t\traw[{goString f.lean.toString}] = r\n\t\tok = false\n\t}\n"
       | ty =>
         out := out ++ s!"\tv.{f.go} = {← drawPrim ty 3 s!"label+\".{f.lean}\""}\n\traw[{goString f.lean.toString}] = v.{f.go}\n"
     return out ++ "\treturn v, raw, ok\n}\n\n"
   | .enum _ name _ pre ctors =>
     let vals := ", ".intercalate (ctors.map fun (c, _, _) => s!"{pre}{goName c}").toList
-    .ok s!"func draw{name}(t *rapid.T, label string) ({name}, any, bool) \{\n\tv := rapid.SampledFrom([]{name}\{{vals}}).Draw(t, label)\n\treturn v, string(v), true\n}\n\n"
+    .ok s!"func {drawFn name}(t *rapid.T, label string) ({name}, any, bool) \{\n\tv := rapid.SampledFrom([]{name}\{{vals}}).Draw(t, label)\n\treturn v, string(v), true\n}\n\n"
   | .id .. => .ok ""
 
 /-- The drawers a set of argument types needs, dependencies included. -/
@@ -99,6 +110,28 @@ structure ModelExe where
   exe : String
   env : String
 
+/-- Draws the arguments of `op` in an action of the state machine: the code,
+the `ok` flags of entity arguments, and the arguments in the model's JSON form. -/
+def renderArgs (op : GoOp) (withRaw := true) : Except String (String × Array String × Array String) := do
+  let mut out := ""
+  let mut oks := #[]
+  let mut kvs := #[]
+  for a in op.args do
+    let v := testLocal a.lean
+    match a.ref, a.ty with
+    | some target, ty =>
+      out := out ++ s!"\t\t\t\t{v} := {ty.render}(refs.Draw(t, {goString target.toString}, {goString a.lean.toString}))\n"
+      kvs := kvs.push s!"{goString a.lean.toString}, {v}"
+    | none, .named n =>
+      let raw := if withRaw then s!"{v}Raw" else "_"
+      out := out ++ s!"\t\t\t\t{v}, {raw}, {v}OK := {drawFn n}(t, {goString a.lean.toString})\n"
+      oks := oks.push s!"{v}OK"
+      kvs := kvs.push s!"{goString a.lean.toString}, {v}Raw"
+    | none, ty =>
+      out := out ++ s!"\t\t\t\t{v} := {← drawPrim ty 3 (goString a.lean.toString)}\n"
+      kvs := kvs.push s!"{goString a.lean.toString}, {v}"
+  return (out, oks, kvs)
+
 def renderSpecTest (info : ServiceInfo) (src : Name) (pkg : String) (model : ModelExe)
     (hash : String) : Except String String := do
   let mut out := header src pkg ["testing", "github.com/kitagry/lean-go-spec/go/lgs", "pgregory.net/rapid"]
@@ -114,7 +147,7 @@ def renderSpecTest (info : ServiceInfo) (src : Name) (pkg : String) (model : Mod
     "\tctx := t.Context()\n\trapid.Check(t, func(t *rapid.T) {\n"
   match info.config with
   | some (.named n) =>
-    out := out ++ s!"\t\tconfig, configRaw, ok := draw{n}(t, \"config\")\n" ++
+    out := out ++ s!"\t\tconfig, configRaw, ok := {drawFn n}(t, \"config\")\n" ++
       "\t\tif !ok {\n\t\t\tt.Skip(\"the config breaks its rules\")\n\t\t}\n" ++
       "\t\tm.Reset(t, configRaw)\n\t\th := newTestHandler(config)\n"
   | some ty => throw s!"no generator for the config type {ty.render}"
@@ -124,21 +157,8 @@ def renderSpecTest (info : ServiceInfo) (src : Name) (pkg : String) (model : Mod
   out := out ++ "\t\tt.Repeat(map[string]func(*rapid.T){\n"
   for op in info.ops do
     out := out ++ s!"\t\t\t{goString op.ctor.getString!}: func(t *rapid.T) \{\n"
-    let mut oks := #[]
-    let mut kvs := #[]
-    for a in op.args do
-      let v := testLocal a.lean
-      match a.ref, a.ty with
-      | some target, ty =>
-        out := out ++ s!"\t\t\t\t{v} := {ty.render}(refs.Draw(t, {goString target.toString}, {goString a.lean.toString}))\n"
-        kvs := kvs.push s!"{goString a.lean.toString}, {v}"
-      | none, .named n =>
-        out := out ++ s!"\t\t\t\t{v}, {v}Raw, {v}OK := draw{n}(t, {goString a.lean.toString})\n"
-        oks := oks.push s!"{v}OK"
-        kvs := kvs.push s!"{goString a.lean.toString}, {v}Raw"
-      | none, ty =>
-        out := out ++ s!"\t\t\t\t{v} := {← drawPrim ty 3 (goString a.lean.toString)}\n"
-        kvs := kvs.push s!"{goString a.lean.toString}, {v}"
+    let (code, oks, kvs) ← renderArgs op
+    out := out ++ code
     let opExpr := s!"lgs.Op({", ".intercalate (goString op.ctor.getString! :: kvs.toList)})"
     out := out ++ s!"\t\t\t\top := {opExpr}\n"
     unless oks.isEmpty do

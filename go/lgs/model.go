@@ -3,6 +3,7 @@ package lgs
 import (
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -152,4 +153,54 @@ func NearBound(t *rapid.T, label string, small, bound uint64) uint64 {
 		return bound + rapid.Uint64Range(0, 1).Draw(t, label)
 	}
 	return rapid.Uint64Range(0, small).Draw(t, label)
+}
+
+// ResetTo starts a new run with the raw (JSON) config, outside a rapid check.
+func (m *Model) ResetTo(config any) error {
+	_, err := m.p.Call(map[string]any{"$reset": config})
+	return err
+}
+
+// Invoke sends op and decodes the answer into out (nil for an operation that
+// returns nothing). An answer of the spec's errors is returned as an E; any
+// other error means the model process misbehaved.
+func Invoke[E APIError](m *Model, op any, out any) error {
+	r, err := m.p.Call(op)
+	if err != nil {
+		return err
+	}
+	if r.Error != nil {
+		return E(*r.Error)
+	}
+	if out == nil {
+		return nil
+	}
+	if err := json.Unmarshal(r.OK, out); err != nil {
+		return fmt.Errorf("%v: decode the model's answer %s: %w", op, r.OK, err)
+	}
+	return nil
+}
+
+// Count is how many rows of table the test has seen (ids 0..Count-1).
+func (r *Refs) Count(table string) uint32 { return r.n[table] }
+
+// SpecErr fails t when err is neither nil nor one of the spec's errors E.
+func SpecErr[E APIError](t *rapid.T, err error) {
+	if err != nil {
+		specError[E](t, err)
+	}
+}
+
+// CheckInvariants asks the system's model which of its invariants obs, what
+// the test observed, breaks, and fails t if any does.
+func CheckInvariants(t *rapid.T, sys *Model, obs any) {
+	r := call(t, sys, map[string]any{"$check": obs})
+	var broken []string
+	if err := json.Unmarshal(r.OK, &broken); err != nil {
+		t.Fatalf("decode the system model's answer %s: %v", r.OK, err)
+	}
+	if len(broken) > 0 {
+		b, _ := json.Marshal(obs)
+		t.Fatalf("invariants broken: %v\nobserved: %s", broken, b)
+	}
 }

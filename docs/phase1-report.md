@@ -246,3 +246,88 @@ I2 refundOnlyPaid breaks after 5 operation(s)
 - 縮めで call id を詰めるのは 12 まで。それより大きい call id を作ったイベントを消すと、詰めきれず反例が長いまま残ることがある (検出には影響しない)
 - 組 (`α × β`) を引数に持つ操作には、`derive_hunt_gens` が生成器を作れない
 - 仕様のハッシュは `.olean` から取るので、`LeanGoSpec` ライブラリを変えただけでも変わる (Go の再生成を求める。安全側に倒れる)
+
+## M7: 相手の参照モデルのアダプタ・故障の層・全体の不変条件 (部品 j, k, m)
+
+### 作ったもの
+- **j. アダプタ** (`<pkg>test/model_gen.go`、どの service にも生成): Lean の参照モデルを、その service の `Handler` として見せる。決済なら `paymenttest.Start(t)` が `payment.Handler` を返す。呼ぶ側のテストは、これを手書きのモックの代わりにつなぐ (`paymenttest/model_test.go` で、冪等キーと void の振る舞いを確かめた)
+- **k. 故障の層** (`<pkg>test/faults_gen.go` + 固定の `go/lgs/fault.go`): `Faulty(h, net)` は呼び出しのたびに rapid で故障を選ぶ。種類は compose と同じ 5 種 (なし ×3、適用前に消える、適用後に消える、遅延、重複) で、遅延した要求は `deliverHeld` の操作で後から届く。故障の種類と選び方は `lgs.Net` (固定) にあり、生成するのはメソッドごとの 1 行だけ。compose にあった「故障 → 合成モデルのイベント」の訳は、l の Go 側と一緒に後回しにした
+- **m. 全体の不変条件**: Go に訳さず、Lean で評価する (決定事項 Q2)
+  - `LeanGoSpec.serveSystem` (`lean/LeanGoSpec/ServeSystem.lean`): `{"$check":<Obs>}` に、破れた不変条件の名前を返す。`lean/Examples/ShopMain.lean` が `shop-model`
+  - `System.sources`: Go のテストが `Obs` の各フィールドを集める方法の宣言。例 2 は `[("reservations", .callerEach "get"), ("ledger", .callee "ledger")]` (予約の `Get` を見た id 全部に、決済のモデルの `Ledger` を 1 回)。宣言の無いフィールドがあると codegen がエラーにする
+- **呼ぶ側の生成** (`lake exe lean-go-spec gen Examples.Shop --out ... --callee-out ../go/examples/payment --callee-package payment`): `@[api_system]` の呼ぶ側の `types_gen.go` / `api_gen.go` / `system_gen_test.go`
+  - 呼び先の型 (`Payment.Amount`、`Payment.Entry`) は、呼ぶ側に宣言し直さず `payment.Amount` を参照する。呼び先の生成で集めた型の集合で判定する
+  - `type PaymentClient = payment.Handler` (呼び先の API 全部、決まり 8)
+  - `TestSystem`: 予約の Handler を、故障の層を挟んで決済のモデルにつなぐ。操作のたびに `Obs` を集めて `shop-model` に `$check` を送り、破れていれば止める
+- `go/examples/shop/reservation/`: compose の予約の実装とバグ 4 種を移した。変えたのは型の名前 (`ID` → `ResID`、`View` → `ResView`、金額が `payment.Amount`) と、決済の `ErrNotFound` が無くなったことによる 1 行だけ
+
+利用者が書くのは compose と同じ 1 行: `func newTestHandler(payment PaymentClient) Handler`。
+
+### 検出率の再現 (compose の予約のバグ 4 種)
+`RESERVATION_BUG=<名前>`、シード 1〜20。compose の数字は「合成モデルとの比較あり」と「不変条件だけ」の両方で同じだった。Phase 1 は不変条件だけ (l の Go 側を後回しにした範囲どおり)。
+
+| バグ | compose 100 ケース | compose 1000 ケース | Phase 1 100 ケース | Phase 1 1000 ケース |
+|---|---|---|---|---|
+| `newKeyPerRetry` (同じ確定の中のリトライで新しいキー、穴 a) | 20/20 | 20/20 | 20/20 | 20/20 |
+| `newKeyPerConfirm` (確定のやり直しで新しいキー、穴 b) | 13/20 | 20/20 | 17/20 | 20/20 |
+| `refundSkipsUnknown` (結果が分からない課金の返金で決済を呼ばない、穴 c) | 17/20 | 20/20 | 17/20 | 20/20 |
+| `pendingOnTimeout` (最後のタイムアウトで `pending` に戻す) | 19/20 | 20/20 | 20/20 | 20/20 |
+
+- バグなしの実装は 1000 ケースで不変条件が破れない (0.95 秒)
+- 縮めた反例は compose と同じ形: `newKeyPerRetry` は `create; confirm [適用後に消える, なし]` → J1、`refundSkipsUnknown` は `create; confirm [前, 前, 後]; refund` → J2、`pendingOnTimeout` は `create; confirm [前, 前, 遅延]; deliverHeld` → J2
+
+### 手書きの見本との diff
+| compose (手書き) | 行数 | Phase 1 (生成) | 行数 |
+|---|---|---|---|
+| `payment/paymenttest/model_gen.go` | 107 | `paymenttest/model_gen.go` + `faults_gen.go` | 45 + 37 |
+| `reservation/api_gen.go` (型と interface) | 92 | `types_gen.go` + `api_gen.go` | 75 + 27 |
+| `reservation/spec_gen_test.go` (故障の層・合成モデルとの比較・J1〜J3 の Go の訳) | 385 | `system_gen_test.go` | 96 |
+
+- compose の `spec_gen_test.go` は、合成モデルのプロセス管理・直和の decode・故障の層・故障 → イベントの訳 (`eventsFor`、メッセージの位置を数える)・J1〜J3 を Go に手で訳した `checkInvariants` を持っていた。Phase 1 では、故障の層は `lgs` に、不変条件は Lean に移った。合成モデルとの比較 (l の Go 側) は範囲外なので無い
+- compose の `PaymentClient` は決済の操作の一部 (`Charge` / `Refund`) だけの interface だった。Phase 1 は決まり 8 どおり、呼び先の `Handler` 全体の別名
+- compose の決済のアダプタは `uint32` の金額を受けていた。Phase 1 は `payment.Amount` (エンティティ) で、予約から決済まで同じ型が通る
+
+### 残した制約
+- 呼び先に config がある System は生成できない (例 2 の決済は config が無い)
+- 呼ぶ側の Go のテストは、呼ぶ側の再起動 (Handler を作り直して永続層を引き継ぐ) を試さない。Lean の穴探しは `restart` を試す (決まり 6 のとおり、Go の再起動は MVP の外)
+- `System.sources` と Lean の `observe` が同じものを集めているかは検出しない (両方を書く必要がある)
+
+## まとめ
+
+### 範囲 A+ でできたこと
+| 部品 | 中身 | 確かめたこと |
+|---|---|---|
+| n. ライブラリの土台 | `Ref` / `Table` / `Service` / `Inv`、`@[api_service]` | 例 1・例 2 が書けた |
+| a, b, e. 収集・型の変換・JSON | `deriving Api` (`$tag` の JSON)、`types_gen.go` | Fixture と例で、Lean と Go の JSON が差分テストで一致 |
+| c. エンティティ → `NewX` | 命題の許可形、規則ごとのエラー (Lean と同じ文字列) | Lean と Go で同じ規則名 |
+| d. 操作 → Handler | `Op.Resp` から返り値の型 (Q4 の案 1 で詰まらなかった) | 手書きと同じシグネチャ |
+| i. 参照の印 | `Ref α` から両側の生成器 | 検出率の再現 |
+| f. 参照モデル CLI | `LeanGoSpec.serve` (利用者は 2 行)、仕様のハッシュ | 古い CLI を検出 |
+| g. rapid テスト | `spec_gen_test.go` + `lgs` | Phase 0 のバグ 4 種、compose の決済のバグ 2 種を 20/20 |
+| h. Lean 側の生成器 | `derive_hunt_gens` + `#hunt` | Phase 0 の tuned の表を再現 |
+| l. 合成の枠組み (Lean 側) | `System` / `Calls` / メッセージの id / 故障のイベント / `restart` | compose の穴 (a)(b)(c) を compose の tuned と同じか上の率で、最短の反例で |
+| j, k, m. 合成の最初の版 (Go 側) | アダプタ・故障の層・`Obs` を Lean で評価 | compose の予約のバグ 4 種を 1000 ケースで 20/20 |
+
+ライブラリと codegen は Lean で約 2100 行、Go の固定のライブラリ (`lgs`) は約 420 行。
+
+### 利用者が書くもの
+- 仕様: 例 1 は約 150 行、例 2 は決済約 120 行 + 予約約 170 行 + 系約 70 行
+- 参照モデル CLI: 2 行 × service / system の数
+- 穴探し: `derive_hunt_gens svc` と `#hunt svc` の 2 行 (System は `systemGens` で生成器を組む 3 行)
+- Go: 実装と `newTestHandler` の 1 行。`go:generate` の 1 行
+
+### 設計 (docs/dsl.md) から変えたこと
+- `calls` を `Service` のフィールドにせず、別の値 `Calls` にして `System` でつないだ (M6)
+- 仕様のハッシュはソースではなく `.olean` から取る (M3)
+- dsl.md の「状態を見ずに `Ref` を選ぶ」は Lean の単体の生成器ではそのまま。ただし合成のメッセージとタイムアウトは、状態を見て選ぶ (決まり 7 に書いた方針どおり)
+
+### 見積もりとの比較
+dsl.md の見積もりは 18.5〜29.5 人日 (人間 1 人 + LLM 支援)。LLM の壁時計では、承認から M7 の完了まで約 1 時間 20 分 (20:27〜21:45)。各節目に `/code-review high --fix` を 1 回ずつかけ、レビューの待ち時間 (1 回 3〜4 分) もこれに含む。Phase 0・compose (見積もり数人日 → 約 40 分) と同じく、LLM が書くなら見積もりより桁で短い。dsl.md で「メタプログラミングは試行錯誤が多い」と見込んだが、Lean の deriving handler・`Expr` の簡約・`whnfD` で返り値の型を取る部分は、どれもビルドのエラーを 2〜4 回直す程度で済んだ。人間が書く場合の時間は、この実験からは分からない。
+
+### Phase 2 (2 つ目の題材) に向けた気づき
+- **生成器の穴は 2 つ目の題材で見つかる**。M5 (決済) で「`Ref` の無い service でテストがコンパイルできない」「上限 20 超の規則の境目が引かれない」が出た。M7 では「呼び先の型を参照する」「呼び先のパッケージを import する」が要った。Phase 2 の題材 (在庫の引当など) では、`List` / `Option` の引数、`Ref` を含む structure の引数、config のある呼び先、呼び先が 2 つ (Q5) が出そう。各節目の「残した制約」の一覧が、そのまま候補になる
+- **縮めは id を詰める候補がないと最短まで行かない**。`Ref` と call id を別々に詰める必要があった。ほかの種類の id (冪等キーの `attempt` など) が増えると、同じ扱いが要るかもしれない
+- **「呼ぶ側の `step` = `dropSends send`」は書き間違えられる**。`Service` と `Calls` を 1 つの宣言からまとめて作る形 (マクロか、`Calls` から `Service` を作る関数) にしたい
+- **l の Go 側 (合成モデルとの比較)** は、メッセージの id があるので、Go の故障を `deliver call dir` などに訳すのは compose より簡単になるはず。お金を壊さない振る舞いのずれ (状態の名前の違いなど) を見たくなったら足す
+- **HTTP の層**: Go の struct は、キーが無い JSON をゼロ値で読む (M1 の制約)。HTTP の境界を生成するなら、キーを必須にする decode が要る
+- 手書きの見本 (`lean/Reservation*` / `lean/Compose*` / `go/reservation` / `go/compose`) は、diff の見本の役目を終えた。消すかどうかは人間の判断 (Q3 で「Phase 1 の最後に決める」とした)

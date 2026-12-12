@@ -95,12 +95,24 @@ structure Collected where
   consts : Array (String × Nat) := #[]
   seen : NameSet := {}
   errorType : Name := .anonymous
+  /-- The types the callee's package declares (its `seen`) and that package:
+  they are referred to (`payment.Amount`) rather than declared again. -/
+  external : Option (NameSet × String) := none
   deriving Inhabited
 
 abbrev GenM := StateT Collected MetaM
 
 def docOf (n : Name) : MetaM (Option String) := do
   return (← findDocString? (← getEnv) n).map String.trimAscii |>.map (·.toString)
+
+/-- `base`, the Go name of `n` (a type, or `Ref ++ target` for an id), qualified
+when the callee's package declares it. -/
+def qualifyExternal (n : Name) (base : String) : GenM String := do
+  match (← get).external with
+  | some (names, pkg) => return if names.contains n then s!"{pkg}.{base}" else base
+  | none => return base
+
+def goNameOf (n : Name) : GenM String := qualifyExternal n (goName n.getString!)
 
 def addConsts : PExpr → GenM Unit
   | .const c v => do
@@ -159,7 +171,7 @@ partial def goType (e : Expr) : GenM GoTy := do
   | (``Option, #[a]) => return .ptr (← goType a)
   | (``LeanGoSpec.Ref, #[a]) =>
     let .const target _ := a.getAppFn | throwError "Ref of a type that is not a constant: {a}"
-    let name := goName target.getString! ++ "ID"
+    let name ← qualifyExternal (`Ref ++ target) (goName target.getString! ++ "ID")
     unless (← get).seen.contains (`Ref ++ target) do
       modify fun s => { s with
         seen := s.seen.insert (`Ref ++ target), decls := s.decls.push (.id target name) }
@@ -168,7 +180,7 @@ partial def goType (e : Expr) : GenM GoTy := do
     unless (← get).seen.contains n do
       modify fun s => { s with seen := s.seen.insert n }
       collectNamed n
-    return .named (goName n.getString!)
+    return .named (← goNameOf n)
   | _ => throwError "lean-go-spec: no Go type for {e}"
 
 partial def collectNamed (n : Name) : GenM Unit := do
@@ -176,7 +188,8 @@ partial def collectNamed (n : Name) : GenM Unit := do
   let some (.inductInfo ind) := env.find? n
     | throwError "lean-go-spec: {n} is not a structure or inductive"
   let doc ← docOf n
-  let name := goName n.getString!
+  let name ← goNameOf n
+  let isExternal := name.contains '.'
   -- Go names drop the namespace, so `A.Status` and `B.Status` would clash.
   if (← get).decls.any (·.goName == name) then
     throwError "lean-go-spec: {n} and another type are both {name} in Go"
@@ -194,7 +207,8 @@ partial def collectNamed (n : Name) : GenM Unit := do
         else
           data := data.push (d.userName, d.type)
       return (data, rules)
-    for r in rules do addConsts r.expr
+    unless isExternal do
+      for r in rules do addConsts r.expr
     -- Rules compare fields with each other (`lo ≤ hi`), so all `Nat` fields of
     -- an entity share the widest width any of them needs.
     let natWidths := data.filterMap fun (f, ty) =>
@@ -228,6 +242,8 @@ structure ServiceInfo where
   ops : Array GoOp
   error : String
   collected : Collected
+  /-- The Go types of `collectServiceExpr`'s `extra`. -/
+  extras : Array GoTy := #[]
   warnings : Array String := #[]
   deriving Inhabited
 
@@ -243,16 +259,20 @@ partial def rawNum (ty : Expr) : Bool :=
     | (``List, #[a]) | (``Option, #[a]) => rawNum a
     | _ => false
 
-def collectService (svc : Name) : MetaM ServiceInfo := do
-  let field (f : Name) := whnfD (mkApp (Lean.mkConst f) (Lean.mkConst svc))
+/-- Collects the service `svc` (an expression of type `Service`, named `decl`
+in messages). `external` makes the callee's types references to its package;
+`extra` are more types to declare (a system's `Obs`). -/
+def collectServiceExpr (svc : Expr) (decl : Name) (external : Option (NameSet × String) := none)
+    (extra : Array Expr := #[]) : MetaM ServiceInfo := do
+  let field (f : Name) := whnfD (mkApp (Lean.mkConst f) svc)
   let name ← stringLit (← field ``Service.name)
   let configTy ← field ``Service.Config
   let opTy ← field ``Service.Op
   let errTy ← field ``Service.Error
-  let .const opName _ := opTy | throwError "lean-go-spec: Op of {svc} is not a constant"
-  let .const errName _ := errTy | throwError "lean-go-spec: Error of {svc} is not a constant"
-  let respFn := mkApp (Lean.mkConst ``Service.Resp) (Lean.mkConst svc)
-  let go : GenM (Option GoTy × Array GoOp × String) := do
+  let .const opName _ := opTy | throwError "lean-go-spec: Op of {decl} is not a constant"
+  let .const errName _ := errTy | throwError "lean-go-spec: Error of {decl} is not a constant"
+  let respFn := mkApp (Lean.mkConst ``Service.Resp) svc
+  let go : GenM (Option GoTy × Array GoOp × String × Array GoTy) := do
     modify fun s => { s with errorType := errName }
     let config ← if configTy.isConstOf ``PUnit then pure none else some <$> goType configTy
     let some (.inductInfo ind) := (← getEnv).find? opName | throwError "{opName} is not an inductive"
@@ -281,9 +301,10 @@ def collectService (svc : Name) : MetaM ServiceInfo := do
       throwError "lean-go-spec: {errName} needs an `invalidInput` constructor: the reference \
         model answers with it when an argument breaks an entity's rules"
     let errGo ← goType errTy
-    return (config, ops, errGo.render)
-  let ((config, ops, error), collected) ← go.run {}
-  return { decl := svc, name, config, ops, error, collected, warnings := readWarnings ops }
+    let extras ← extra.mapM goType
+    return (config, ops, errGo.render, extras)
+  let ((config, ops, error, extras), collected) ← go.run { external }
+  return { decl, name, config, ops, error, collected, extras, warnings := readWarnings ops }
 where
   /-- Rule 4: every referenced row type should have an operation that reads a row. -/
   readWarnings (ops : Array GoOp) : Array String := Id.run do
@@ -298,5 +319,7 @@ where
       if reads then none
       else some s!"no operation reads a {t}: add one that takes `Ref {t}` and returns a view \
         (rule 4), or the tests cannot see what the other operations did to it"
+
+def collectService (svc : Name) : MetaM ServiceInfo := collectServiceExpr (Lean.mkConst svc) svc
 
 end LeanGoSpec.Gen
