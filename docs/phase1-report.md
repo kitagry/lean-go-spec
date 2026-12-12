@@ -4,12 +4,14 @@ docs/dsl.md の設計 (2026-12-12 承認) を実装した記録。節目 M1〜M7
 
 ## 動かし方
 ```
-cd lean && lake build                    # ライブラリ・例・Lean のテスト (#guard)・codegen
-cd go && go generate ./examples/... ./internal/fixture/   # Lean の仕様から *_gen.go を作り直す
+cd lean && lake build                    # ライブラリ・例・Lean のテスト (#guard)・codegen・参照モデル CLI
+cd go && go generate ./...               # Lean の仕様から *_gen.go を作り直す (lake が PATH に要る: ~/.elan/bin)
 go test ./...
+cd lean && lake build reservation-hunt shop-hunt && .lake/build/bin/reservation-hunt && .lake/build/bin/shop-hunt   # 穴探しの検出率の表
 ```
 - `lake build` の既定のターゲットに `LeanGoSpecTest` (JSON・例・codegen 用の仕様の `#guard`) を入れた。`#guard` が偽なら build が落ちる
-- codegen は `lake exe lean-go-spec gen <Module> --out <dir> --go-package <pkg>`。`go:generate` に書いてある
+- codegen は `lake exe lean-go-spec gen <Module> --out <dir> --go-package <pkg>` (単体の service)、または `... --callee-out <dir> --callee-package <pkg>` (`@[api_system]` の呼ぶ側)。`go:generate` に書いてある
+- わざと入れたバグの検出率は `X_BUG=<名前>` を付けて、`go test -c` で作った実行ファイルをシードごとに回して取った (`go test` のキャッシュを避けるため)
 - golangci-lint は mise の shim が repo の mise.toml を見て失敗するので、`~/.local/share/mise/installs/golangci-lint/2.15.0/.../golangci-lint` を直接呼んだ
 
 ## M1: ライブラリの土台・宣言の収集・JSON・型の変換 (部品 n, a, e, b)
