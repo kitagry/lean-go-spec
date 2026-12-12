@@ -58,6 +58,8 @@ structure GoField where
   lean : Name
   go : String
   ty : GoTy
+  /-- For a `Ref α` argument, `α`: the generators pick it from existing rows. -/
+  ref : Option Name := none
   deriving Inhabited, Repr
 
 structure GoRule where
@@ -208,12 +210,20 @@ structure ServiceInfo where
   ops : Array GoOp
   error : String
   collected : Collected
+  warnings : Array String := #[]
   deriving Inhabited
 
 def stringLit (e : Expr) : MetaM String := do
   match ← whnfD e with
   | .lit (.strVal s) => return s
   | e => throwError "lean-go-spec: expected a string literal, got {e}"
+
+/-- `Nat` / `Int`, alone or under `List` / `Option`: rule 3 rejects these as arguments. -/
+partial def rawNum (ty : Expr) : Bool :=
+  ty.isConstOf ``Nat || ty.isConstOf ``Int ||
+    match ty.getAppFnArgs with
+    | (``List, #[a]) | (``Option, #[a]) => rawNum a
+    | _ => false
 
 def collectService (svc : Name) : MetaM ServiceInfo := do
   let field (f : Name) := whnfD (mkApp (Lean.mkConst f) (Lean.mkConst svc))
@@ -234,14 +244,41 @@ def collectService (svc : Name) : MetaM ServiceInfo := do
       let op ← forallTelescopeReducing info.type fun xs _ => do
         let args ← xs.mapM fun x => do
           let d ← x.fvarId!.getDecl
-          return { lean := d.userName, go := goParam d.userName, ty := ← goType d.type : GoField }
+          if rawNum d.type then
+            throwError "lean-go-spec: {c} takes a raw Nat/Int `{d.userName}`; take an entity \
+              (a structure with the rules of the value) or a `Ref` instead"
+          let ref := match d.type.getAppFnArgs with
+            | (``LeanGoSpec.Ref, #[a]) => a.getAppFn.constName?
+            | _ => none
+          -- Every Handler method takes `ctx context.Context` first.
+          let go := if goParam d.userName == "ctx" then "ctx_" else goParam d.userName
+          return { lean := d.userName, go, ty := ← goType d.type, ref : GoField }
         let r ← whnfD (mkApp respFn (mkAppN (Lean.mkConst c) xs))
         let resp ← if r.isConstOf ``PUnit then pure none else some <$> goType r
         return { ctor := c, name := goName c.getString!, doc := ← docOf c, args, resp : GoOp }
       ops := ops.push op
+    let some (.inductInfo errInd) := (← getEnv).find? errName
+      | throwError "lean-go-spec: {errName} is not an inductive"
+    unless errInd.ctors.any (·.getString! == "invalidInput") do
+      throwError "lean-go-spec: {errName} needs an `invalidInput` constructor: the reference \
+        model answers with it when an argument breaks an entity's rules"
     let errGo ← goType errTy
     return (config, ops, errGo.render)
   let ((config, ops, error), collected) ← go.run {}
-  return { decl := svc, name, config, ops, error, collected }
+  return { decl := svc, name, config, ops, error, collected, warnings := readWarnings ops }
+where
+  /-- Rule 4: every referenced row type should have an operation that reads a row. -/
+  readWarnings (ops : Array GoOp) : Array String := Id.run do
+    let targets := ops.foldl (init := #[]) fun acc op =>
+      op.args.foldl (init := acc) fun acc a =>
+        match a.ref with
+        | some t => if acc.contains t then acc else acc.push t
+        | none => acc
+    targets.filterMap fun t =>
+      let reads := ops.any fun op =>
+        op.args.any fun a => a.ref == some t && op.resp.any (· != a.ty)
+      if reads then none
+      else some s!"no operation reads a {t}: add one that takes `Ref {t}` and returns a view \
+        (rule 4), or the tests cannot see what the other operations did to it"
 
 end LeanGoSpec.Gen

@@ -119,4 +119,18 @@ def renderTypes (info : ServiceInfo) (src : Name) (pkg : String) : String := Id.
   for d in decls do out := out ++ renderDecl info.error d
   return out
 
+def renderAPI (info : ServiceInfo) (src : Name) (pkg : String) : String := Id.run do
+  let mut out := header src pkg ["context"]
+  out := out ++ s!"// Handler is the API of {info.decl}, one method per operation.\n" ++
+    s!"// A method returns {info.error} values for the errors of the spec; any other error\n" ++
+    "// means the call itself failed.\ntype Handler interface {\n"
+  for op in info.ops do
+    let params := ", ".intercalate
+      ("ctx context.Context" :: (op.args.map fun a => s!"{a.go} {a.ty.render}").toList)
+    let results := match op.resp with
+      | some r => s!"({r.render}, error)"
+      | none => "error"
+    out := out ++ comment op.doc "\t" ++ s!"\t{op.name}({params}) {results}\n"
+  return out ++ "}\n"
+
 end LeanGoSpec.Gen

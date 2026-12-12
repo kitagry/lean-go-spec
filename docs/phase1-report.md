@@ -48,3 +48,26 @@ go test ./...
 - **Go の struct は、キーが無い JSON や `null` をゼロ値で読む**。Lean の `dec` は全部のキーを必須にしている。参照モデルの CLI は全部のキーを送るので差分テストには影響しないが、HTTP の境界で利用者の入力を Go で decode すると、`NewX` を通らない値ができる。HTTP の層を生成するときに、キーを必須にする decode を生成する
 - **幅を絞ったエンティティ (`uint32`) に `2^32` 以上の数が来ると、Go は decode のエラー、Lean は規則違反 (`invalidInput`) になる**。rapid は `uint32` の範囲でしか値を作らないので差分テストには出ない
 - **`String.length` / `List.length` (Go の `int`) と `Nat` のフィールドを比べる規則は、Go でコンパイルできない**。命題の木に型の情報が無いため。例には出てこない
+
+## M2: エンティティ → NewX・操作 → Handler・参照の印 (部品 c, d, i)
+
+### 作ったもの
+- `api_gen.go`: `Handler` interface。`Op` の構築子ごとに 1 メソッドで、引数は構築子の引数の型、返り値は `Op.Resp` (`Unit` なら `error` だけ)。構築子の doc comment がメソッドのコメントになる
+- codegen の決まりの検査 (`lean/LeanGoSpecTest/Rules.lean` でテスト):
+  - 決まり 3: 操作の引数に生の `Nat` / `Int` (`List` / `Option` の中も) があればエラー
+  - `Error` の型に `invalidInput` が無ければエラー
+  - エンティティの命題が Go に訳せる形でなければ、どのフィールドかを示してエラー (`Even.even does not translate ...`)
+  - 決まり 4: `Ref α` を引数に取る操作があるのに、`α` を読む操作 (`Ref α` を取り、`Ref α` 以外を返す) が無ければ警告
+- 参照の印 (i): 操作の引数の `GoField.ref` に `Ref α` の `α` を持たせた。rapid の生成器 (M3) と Plausible の生成器 (M4) がこれを使う
+- 例 1 の `Op` に doc comment を足した
+
+### 手書きの見本 (`go/reservation/api_gen.go`) との diff
+- メソッドの集合とシグネチャは同じ (`Create(ctx, Seats) (ReservationID, error)` など)。`api_test.go` の stub で固定した
+- `APIError` は `types_gen.go` に入った (見本は `api_gen.go`)
+- コメントは Lean の doc comment から来る
+
+### 残した制約 (コードレビューの指摘のうち直していないもの)
+- Lean の名前に `'` などの Go で使えない文字があると、gofmt が失敗する (エンティティのフィールドと操作の引数の両方)。名前を Go 用に直す処理を 1 か所にまとめて直すべき
+- 名前が Go で同じになる 2 つの構築子 (`getId` と `getID`) を検出しない (Go のコンパイルエラーになる)
+- `List (Ref α)` / `Option (Ref α)` の引数は参照として扱わない (決まり 4 の警告が出ることがある)
+- `types_gen.go` を書いた後に `api_gen.go` の gofmt が失敗すると、2 つのファイルの版がずれる (もう一度 gen すれば直る)

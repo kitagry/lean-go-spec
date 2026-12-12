@@ -47,11 +47,14 @@ def gen (a : Args) : IO Unit := do
   let svc ← IO.ofExcept (findService env a.module a.service)
   let ctx : Core.Context := { fileName := "<lean-go-spec>", fileMap := default }
   let (info, _) ← (collectService svc |>.run').toIO ctx { env }
+  for w in info.warnings do IO.eprintln s!"lean-go-spec: warning: {w}"
   IO.FS.createDirAll a.out
-  let path := s!"{a.out}/types_gen.go"
-  IO.FS.writeFile path (renderTypes info a.module a.pkg)
-  gofmt path
-  IO.println s!"wrote {path}"
+  for (file, body) in [("types_gen.go", renderTypes info a.module a.pkg),
+                       ("api_gen.go", renderAPI info a.module a.pkg)] do
+    let path := s!"{a.out}/{file}"
+    IO.FS.writeFile path body
+    gofmt path
+    IO.println s!"wrote {path}"
 
 def main : List String → IO UInt32
   | "gen" :: rest => do

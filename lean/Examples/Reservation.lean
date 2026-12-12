@@ -62,9 +62,13 @@ structure ReservationView where
   deriving Api
 
 inductive Op where
+  /-- Hold seats. Nothing is paid yet. -/
   | create (seats : Seats)
+  /-- Pay for a pending reservation, if the seats still fit in the capacity. -/
   | confirm (id : Ref Reservation)
+  /-- Release a pending (unpaid) reservation. -/
   | cancel (id : Ref Reservation)
+  /-- Refund a confirmed reservation. Its seats are released. -/
   | refund (id : Ref Reservation)
   | get (id : Ref Reservation)
   deriving Api
