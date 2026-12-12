@@ -1,5 +1,5 @@
 name = "reservation"
-defaultTargets = ["refmodel"]
+defaultTargets = ["refmodel", "paymodel", "composemodel"]
 
 [[require]]
 name = "plausible"
@@ -19,3 +19,24 @@ name = "HoleHunt"
 [[lean_exe]]
 name = "holehunt"
 root = "HoleHuntMain"
+
+[[lean_lib]]
+name = "Payment"
+
+[[lean_lib]]
+name = "Compose"
+
+[[lean_exe]]
+name = "paymodel"
+root = "PayMain"
+
+[[lean_exe]]
+name = "composemodel"
+root = "ComposeMain"
+
+[[lean_lib]]
+name = "ComposeHunt"
+
+[[lean_exe]]
+name = "composehunt"
+root = "ComposeHuntMain"

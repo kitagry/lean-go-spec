@@ -1,0 +1,5 @@
+version: "2"
+linters:
+  enable:
+    # Tests use t.Context(), not context.Background(), so calls stop when the test ends.
+    - usetesting
