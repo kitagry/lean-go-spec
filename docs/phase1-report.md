@@ -200,3 +200,49 @@ I2 refundOnlyPaid breaks after 5 operation(s)
 - config にも上限の近くを引くので、予約のテストの約 1 割は定員 1000 (満席にならない) か 1001 (規則に反してスキップ) になる
 - `Charge` の返り値は `Nat` にしたので、Go では「1 以上の金額」という保証が型に残らない。`Amount` を返す仕様にもできる (仕様の書き方の選択)
 - `go/examples/payment/memory.go` は compose の `memory.go` とほぼ同じコード (型の名前だけ違う)
+
+## M6: 合成の枠組み (Lean 側、部品 l)
+
+### 作ったもの
+- `lean/LeanGoSpec/System.lean`
+  - `Calls svc Out OutResp OutError`: 呼ぶ側が書く `send` (利用者の操作と、送る要求) / `onReply` / `onTimeout` (既定は何もしない) / `restart` (既定は全部残る、決まり 6)
+  - `System`: 呼ぶ側・呼ばれる側・`Calls`・`Obs` と `observe`・全体の不変条件
+  - `World` (両方の状態・送信中のメッセージ・次の call id・返事を待っている call) と `Event` (`user` / `deliver` / `drop` / `dup` / `timeout` / `restart`)。メッセージは **call id と方向 (`req` / `resp`) で指す** (決まり 7)
+  - `System.toService`: システム全体を「操作 = イベント」の `Service` にする。これで M4 の穴探し・縮め・表示がそのまま使えた
+  - `Channel` は `rpc` だけ (決まり 9 の、非同期を足す場所)
+- `lean/LeanGoSpec/HuntSystem.lean`: 合成のシナリオの生成器。**メッセージやタイムアウトを指すイベントは、シナリオを作りながらモデルを進め、そのとき実際にあるものから選ぶ**。重みは compose と同じ (利用者 4 : deliver 4 : drop / dup / timeout / restart 各 1)。縮めでは、`Ref` と call id を別々に詰める候補も試す
+- `lean/Examples/Shop/Reservation.lean` (予約、決済を呼ぶ側、約 170 行)、`lean/Examples/Shop.lean` (`Obs`・J1〜J3・穴 (c) を開けた決済・`@[api_system] shop`、約 70 行)。compose の `Compose.lean` (約 290 行) から、合成の部分 (`Msg` / `Event` / `deliver` / `drop` / `dup` / `crash` / `step`) が消えた
+- `lean/Examples/ShopHunt.lean` (`lake build shop-hunt && .lake/build/bin/shop-hunt`): 検出率の表と、穴ごとの縮めた反例
+
+### 検出率の再現 (compose の穴 (a)(b)(c))
+50 シードのうち反例が見つかった数 (括弧内は 1 シードあたりの ms)。compose の tuned は手書きの生成器 (メッセージは送信中のリストの位置 0..3 から選ぶ)。
+
+| 穴 | 不変条件 | compose tuned 100 / 1000 / 10000 | Phase 1 100 | Phase 1 1000 | Phase 1 10000 |
+|---|---|---|---|---|---|
+| (a) | J1 | 50 / 50 / 50 | 50 (2) | 50 (1) | 50 (3) |
+| (a) | J2 | 23 / 50 / 50 | 49 (13) | 50 (8) | 50 (15) |
+| (b) | J1 | 28 / 50 / 50 | 49 (6) | 50 (4) | 50 (8) |
+| (b) | J2 | 49 / 50 / 50 | 50 (1) | 50 (0) | 50 (1) |
+| (c) | J2 | 18 / 50 / 50 | 23 (7) | 50 (8) | 50 (13) |
+| (a)+(b)+(c) | J1 | 50 / 50 / 50 | 50 (2) | 50 (1) | 50 (3) |
+| (a)+(b)+(c) | J2 | 49 / 50 / 50 | 50 (1) | 50 (0) | 50 (1) |
+| 直した版 | J1〜J3 | 0 | 0 | 0 | 0 |
+
+- **全部の行で compose の手書きの tuned と同じかそれ以上**。100 件で差が大きいのは (a) の J2 (23 → 49) と (b) の J1 (28 → 49)。送信中のメッセージを状態から選ぶので、空振りのイベントが無くなったため
+- 縮めた反例は、compose の全列挙で出た最短と同じ長さになった:
+  - (a) J1、5 イベント: `create, confirm 0, timeout call 0 (再送・新キー), deliver call 1 req, deliver call 0 req`
+  - (b) J2、4 イベント: `create, confirm 0, deliver call 0 req, restart`
+  - (c) J2、6 イベント: `create, confirm 0, refund 0, deliver call 1 req (返金が先), deliver call 0 req (課金が通る), deliver call 1 resp`
+- 最初は (c) が 7 イベントで止まった。予約の id と call id を同じ関数で詰めていたので、`create` を消すと call id まで詰められ、別のメッセージを指してしまったため。2 つを別々に詰める候補にして直した
+
+### 設計 (docs/dsl.md) から変えたこと
+- **`calls` を `Service` のフィールドにせず、別の値 `Calls` にした**。`Service` に呼び先の `Service` を持たせると、`Service` が自分自身を含む型になる。また `Calls` を呼び先の service ではなく型 (`Op` / `Resp` / `Error`) で添字付けたので、穴を開けた決済 (`{ Payment.service with step := ... }`) にも同じ `Calls` が使える。`System` の `calls` フィールドで両方をつなぐ
+- 呼ぶ側の `Service.step` は `dropSends send` (送る要求を捨てたもの) と書く。`step` と `calls.send` は別々に書けるので、食い違っても検出しない (レビューの指摘、下の制約)
+- `restart` は、全部の予約に効く 1 つのイベントにした (compose の `crash id` は予約ごと)。決まり 6 の「プロセスが落ちる」に合わせた
+- dsl.md の例の `observe := [.getAll ..., .query ...]` (Go がどの読む操作で `Obs` を集めるか) は M7 で足す。M6 の `observe` は Lean の関数 (`State → State → Obs`)
+
+### 残した制約
+- `caller.step` と `calls.send` が食い違っても検出しない
+- 縮めで call id を詰めるのは 12 まで。それより大きい call id を作ったイベントを消すと、詰めきれず反例が長いまま残ることがある (検出には影響しない)
+- 組 (`α × β`) を引数に持つ操作には、`derive_hunt_gens` が生成器を作れない
+- 仕様のハッシュは `.olean` から取るので、`LeanGoSpec` ライブラリを変えただけでも変わる (Go の再生成を求める。安全側に倒れる)

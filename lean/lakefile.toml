@@ -73,3 +73,7 @@ root = "Examples.ReservationHunt"
 [[lean_exe]]
 name = "payment-model"
 root = "Examples.PaymentMain"
+
+[[lean_exe]]
+name = "shop-hunt"
+root = "Examples.ShopHunt"

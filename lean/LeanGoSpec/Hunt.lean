@@ -67,6 +67,10 @@ instance [HuntGen α] : HuntGen (List α) where
   gen := do (List.range (← genNatUpTo 2)).mapM fun _ => HuntGen.gen
   mapRefs f xs := xs.map (HuntGen.mapRefs f)
 
+instance [HuntGen α] [HuntGen β] : HuntGen (α × β) where
+  gen := return (← HuntGen.gen, ← HuntGen.gen)
+  mapRefs f p := (HuntGen.mapRefs f p.1, HuntGen.mapRefs f p.2)
+
 instance [HuntGen α] : HuntGen (Option α) where
   gen := do if (← genNatUpTo 1) == 0 then return none else some <$> HuntGen.gen
   mapRefs f o := o.map (HuntGen.mapRefs f)
@@ -83,11 +87,21 @@ builds them. Indexed by the types, not the service, so a variant of a spec
 structure Gens (Config Op : Type) where
   config : HuntGen Config
   op : HuntGen Op
+  /-- Draws the whole list of operations. A `System` replaces it, because its
+  operations can only be chosen well knowing the state (the messages in flight). -/
+  ops : Config → Gen (List Op) := fun _ => Gen.listOf op.gen
+  /-- Renumbers a second kind of id that dropping an operation shifts (the call
+  ids of a `System`), separately from the `Ref`s. -/
+  mapCalls : (Nat → Nat) → Op → Op := fun _ o => o
+  /-- How far shrinking renumbers call ids with `mapCalls`; 0 when there are none.
+  Unlike `Ref`s they are not drawn from a small range. -/
+  callRange : Nat := 0
 
 abbrev _root_.LeanGoSpec.Service.Gens (svc : Service) := Hunt.Gens svc.Config svc.Op
 
-def genScenario {svc : Service} (g : svc.Gens) : Gen (Scenario svc) :=
-  return ⟨← g.config.gen, ← Gen.listOf g.op.gen⟩
+def genScenario {svc : Service} (g : svc.Gens) : Gen (Scenario svc) := do
+  let c ← g.config.gen
+  return ⟨c, ← g.ops c⟩
 
 structure Violation where
   inv : String
@@ -115,16 +129,17 @@ where
 /-- Smaller scenarios to try: drop one operation, and also renumber the
 references after it (`n > c` becomes `n - 1`), which is what dropping the
 create of row `c` needs. References never exceed `refRange`, so `c = refRange`
-would renumber nothing. -/
+would renumber nothing. Call ids are renumbered the same way, up to `callRange`. -/
 def candidates {svc : Service} (g : svc.Gens) (sc : Scenario svc) : Array (Scenario svc) := Id.run do
   let mut out := #[]
   for i in (List.range sc.ops.length).reverse do
     let before := sc.ops.take i
     let after := sc.ops.drop (i + 1)
     out := out.push ⟨sc.config, before ++ after⟩
-    for c in List.range refRange do
-      let dec := fun n => if n > c then n - 1 else n
-      out := out.push ⟨sc.config, before ++ after.map (g.op.mapRefs dec)⟩
+    for (range, map) in [(refRange, g.op.mapRefs), (g.callRange, g.mapCalls)] do
+      for c in List.range range do
+        let dec := fun n => if n > c then n - 1 else n
+        out := out.push ⟨sc.config, before ++ after.map (map dec)⟩
   return out
 
 /-- Greedy shrinking that keeps the same invariant broken. Only that invariant
@@ -306,8 +321,11 @@ elab "derive_hunt_gens " svc:ident : command => do
 /-- `hunt_gens% svc : svc.Gens`, from the instances `derive_hunt_gens` made. -/
 elab "hunt_gens% " svc:ident : term => do
   let (config, op) ← serviceTypes svc.getId
-  let inst (ty : Expr) := synthInstance (mkApp (Lean.mkConst ``HuntGen) ty)
-  return mkApp4 (Lean.mkConst ``Gens.mk) config op (← inst config) (← inst op)
+  let inst (ty : Expr) := do
+    Term.exprToSyntax (← synthInstance (mkApp (Lean.mkConst ``HuntGen) ty))
+  let c ← inst config
+  let o ← inst op
+  Term.elabTerm (← `(({ config := $c, op := $o } : LeanGoSpec.Hunt.Gens _ _))) none
 
 end Derive
 
