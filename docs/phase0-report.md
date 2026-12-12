@@ -15,8 +15,14 @@ docs/design.md の「最小実験の計画 > Phase 0」の結果。2026-12-12 �
 | `lean/HoleHunt/Holey.lean` | 穴を仕込んだ最初の版。穴 H1〜H3 は `Holes` のフラグで個別に開け閉めできる |
 | `lean/Reservation/Spec.lean` | 穴を直した版 |
 | `lean/Reservation/Proofs.lean` | 直した版が不変条件を保つ証明 |
-| `lean/HoleHunt/` | 穴探し (Plausible・全列挙)。`decide` 系の計測に使ったコードは残していない。`Plausible*.lean` は反例が出ると error になるデモなので、`lake env lean HoleHunt/Plausible3.lean` のように個別に実行する |
+| `lean/HoleHunt/` | 穴探し (Plausible・全列挙・`decide`)。`Plausible*.lean` は反例が出ると error になるデモなので、`lake env lean HoleHunt/Plausible3.lean` のように個別に実行する。`Decide.lean` には直した版で通る 2 つだけを残し、穴あり版や時間のかかる設定はコメントにした |
 | `lean/HoleHuntMain.lean` | 検出率の表を出す実行ファイル (`lake build holehunt && .lake/build/bin/holehunt`) |
+| `lean/Main.lean` | 参照モデル CLI (`lake build` で `.lake/build/bin/refmodel`) |
+| `go/reservation/*_gen.go`, `spec_gen_test.go` | 生成器が出すべき Go コードの見本 (手書き) |
+| `go/reservation/handler.go` | 利用者が書く実装の例 (メモリ上) |
+| `go/reservation/bugs.go`, `bugs_test.go` | 手順 5 でわざと入れるバグ。`RESERVATION_BUG=<名前>` で選ぶ (環境変数はテストの時だけ読む。知らない名前なら panic) |
+
+`Reservation` ライブラリ (参照モデル) は Plausible にも穴あり版にも依存しない。Plausible の instance と穴あり版は `HoleHunt` 側に置いた。
 
 ## 手順 1: 仕様
 
@@ -100,3 +106,90 @@ pending --confirm--> confirmed --refund--> refunded
 - 補題は 4 個: 合計と `List.set` の関係 (`confirmedSeats_set`)、末尾追加 (`confirmedSeats_append`)、`setRes` の共通部分、初期状態。Mathlib なしで core の `List` の補題と `omega` で足りた
 - 詰まったところ: `Except` の do 記法を展開するのに `simp only [bind, Except.bind]` と `split` を繰り返す必要があった (操作ごとにほぼ同じ 15 行)。DSL で操作を書く形を決めておけば、この部分はタクティクにまとめられる
 - 穴あり版の証明は試していない (反例があるので通らない)。同じ道筋なら、取消のところで `Consistent` が保てず止まるはず (確定済みを取り消すと「取消済みで支払い 1 回」になる)。証明が止まっても反例 (操作列) は出てこないので、Plausible で先に見つけるほうが速い
+
+## 手順 3: 参照モデル CLI
+`lean/Main.lean` (約 50 行)。`lake build` で `.lake/build/bin/refmodel` ができる。
+- 1 行 1 リクエストの JSON Lines。リクエストは `Op` の derive した JSON (`{"create":{"seats":3}}`) か、新しいテストを始める `{"reset":{"capacity":5}}`。返事は `{"ok":<Response>}` / `{"error":"<ApiError>"}`。プロトコルのエラーは `{"protocolError":"..."}`
+- 1 プロセスでテストを全部さばく。rapid の 1000 ケースで 0.38 秒なので、**プロセス起動のコストは問題にならない**
+- Lean が derive する JSON の形:
+  - 引数のない構築子は文字列 (`"ok"`, `"soldOut"`)
+  - 引数のある構築子は `{"<構築子>":{"<引数名>":<値>}}` (`{"created":{"id":2}}`)
+  - **引数名もそのまま出る**。`reservation (r : ReservationView)` は `{"reservation":{"r":{...}}}` になる
+  - 同じ型の中で文字列とオブジェクトが混ざるので、Go の `encoding/json` ではそのまま読めず、独自の decode が要る (`spec_gen_test.go` の `decodeResponse`)
+- Lean のバージョン追従の小さな例: v4.36 では `String.trimRight` が無く、`trimAsciiEnd` (戻り値は `String.Slice`) を使った
+
+## 手順 4: Go の見本 (手書き)
+| ファイル | 中身 | 行数 |
+|---|---|---|
+| `types_gen.go` | `Capacity` / `Seats` (非公開フィールド + `NewX` で検証)、`Status` (文字列の定数)、`ReservationView`、`ValidationError` | 約 80 |
+| `api_gen.go` | `APIError` (文字列の定数、`errors.Is` が効く)、`Handler` interface (`Op` の構築子ごとに 1 メソッド) | 約 35 |
+| `spec_gen_test.go` | 参照モデルのプロセス管理、`Op` の encode・`Response` の decode、rapid の状態機械 | 約 250 |
+| `handler.go` (利用者が書く) | メモリ上の実装 | 約 100 |
+| `handler_test.go` (利用者が書く) | `newTestHandler(c Capacity) Handler` の 1 行 | 3 |
+
+書いていて分かったこと:
+- **`create` の引数を Go では `Seats` にしたいが、Lean の `Op.create` の引数は `Nat`**。`Nat` を `Seats` に変えるのは `doCreate` の本体の中 (`Seats.mk? n`) なので、型だけ見る生成器はこの対応を知れない。DSL では「操作の引数はエンティティ型で受け、`FromJson` で検証する」と決めるとよい。そうすれば Go の `Handler.Create(seats Seats)` と Lean の型が一致し、入力エラー (`invalidInput`) は JSON の decode の段階で両側から同じに出せる
+- `Seats` のゼロ値は不正な値だが、Go では作れてしまう (`Seats{}`)。非公開フィールドで外からは作れないが、パッケージの中では防げない。生成器の文書に書くべき制約
+- 状態機械テストの id は「0..作成済みの数」から引いた (存在しない id を 1 つ含む)。**Lean の tuned 生成器と同じ「参照」の情報が Go 側でも要る**。参照の印は、生成器の両側 (Plausible と rapid) で使える
+- テストが要求する利用者側のコードは `newTestHandler` だけで済んだ。生成するテストから利用者のコードへの接点は、この 1 関数で足りる
+- 差分テストは、ビルド済みの `refmodel` をそのまま使う。Lean の仕様を変えて `lake build` を忘れると、古い仕様と比べてしまう。生成器では、CLI に仕様のハッシュを返させて、生成した Go のコードに埋めたハッシュと突き合わせるとよい
+- 返事の比較は go-cmp の `cmp.Diff` にした。食い違うと、`Status: "refunded"` と `"cancelled"` のようにフィールド単位の差分が出る
+- 不変条件 I1〜I4 は Go のテストで直接は確かめていない。`Handler` は状態を見せないし、`payments` / `refunds` は仕様の中にしかない状態 (ghost state) なので、Go 側には対応する値がない。**状態の不変条件は Lean 側の穴探しで確かめ、Go 側は参照モデルとの差分で間接的に守る**という分担になる
+
+## 手順 5: わざとバグを入れて差分テスト
+`RESERVATION_BUG=<名前> go test ./reservation -run TestSpec`。rapid の既定 (100 ケース) で、シード 1〜20 で回した。
+
+| バグ | 内容 | 検出 | 何ケース目で見つかったか | 縮めた反例 |
+|---|---|---|---|---|
+| `offByOne` | 定員の判定が `<` (ちょうど満席にする確定を断る) | 20/20 | 0〜34 | `cap=1; create 1; confirm 0` → モデルは ok、実装は soldOut |
+| `cancelConfirmed` | 確定済みも取り消せる | 20/20 | 0〜17 | `create 1; confirm 0; cancel 0` |
+| `refundKeepsSeats` | 返金済みの席も定員に数え続ける | 20/20 | 0〜32 | `cap=9; create 1; confirm 0; create 9; refund 0; confirm 1` |
+| `refundToCancelled` | 返金を取消として記録する | 20/20 | 0〜26 | `create 1; confirm 0; refund 0; get 0` → 状態が違う |
+
+- **4 つとも全シードで見つかり、反例は 3〜5 操作まで縮んだ**。失敗メッセージには、どの操作でモデルと実装の返事が食い違ったかが出る
+- `refundToCancelled` は `get` が無いと見つけにくい (その後の操作はどちらでも invalidTransition になる)。**状態を読む操作を仕様に入れておくと差分テストが強くなる**。DSL で「状態を読む操作」を推奨するか、テスト専用の観測操作を生成するとよい
+- バグなしの実装は 1000 ケース (0.38 秒) で一度も食い違わなかった
+
+## 判断ポイント
+### 1. 仕様の穴は Plausible で自動で見つかるか
+**見つかる。ただし生成器を定義域に合わせた場合に限る**。
+- 素朴な `deriving Arbitrary` だけでは、浅い穴 (2〜3 操作) は試行を増やせば見つかるが、深い穴 (H3 だけ残した場合の 5 操作の二重返金) は 10000 件でも見つからなかった
+- 定義域に合わせた生成器 (30 行) なら、全部の穴が 100 件・数 ms で見つかった。必要だった情報は (a) エンティティの不変条件 (席数の範囲)、(b) id は既存の予約を指すこと、(c) 定員は小さいほうがよいこと。(a) は仕様にすでにあり、(b) は DSL に「参照」の印を足せば取れる。(c) は既定値で決めればよい
+- 証明は穴を見つけるためには要らない。直した版の証明はできたが、強い不変条件を見つける必要があった。**証明は任意のままにし、Plausible で穴を探すのを主にする**という design.md の方針は、この結果で裏付けられる
+- → DSL の設計は見直すが、方向は変えない。**生成器 (Lean 側の Plausible の `Arbitrary`) を仕様から作る部品を、生成器の範囲に足す**
+
+### 2. 不変条件のうち Go の検証コードに訳せる形のものはどれだけあったか
+6 個のうち、**検証付きコンストラクタに訳せたのは 2 個** (E1・E2)。
+
+| # | 形 | Go のコンストラクタに訳せるか |
+|---|---|---|
+| E1 `Capacity` | `val ≤ 1000` | ○ (`NewCapacity`) |
+| E2 `Seats` | `1 ≤ val ∧ val ≤ 10` | ○ (`NewSeats`、規則ごとにエラーを分けた) |
+| I1 確定済みの合計 ≤ 定員 | リスト全体の filter + sum | × 集約。状態全体の性質で、入力の検証ではない |
+| I2 返金 ≤ 支払い | 予約ごとの比較 | 式としては訳せるが、ghost state の上の性質なので Go に置く場所がない |
+| I3 返金 ≤ 1 | 予約ごとの比較 | 同上 |
+| I4 取消済み → 支払い 0 | 予約ごとの含意 | 同上 |
+
+- 訳せる形 (design.md の c) に収まったのは「エンティティのフィールドの制約」だけ。予約 API で本当に大事な不変条件 (定員・お金) は**状態の不変条件**で、入力の検証にはならない
+- それでも c の価値はある。E1・E2 の検証は Go の境界で必要で、Lean と同じ規則を手で二重に書かずに済む
+- 状態の不変条件は Lean の穴探しの対象で、Go には差分テストで間接的に効く (手順 4)
+- → **c の範囲は「エンティティのフィールドの比較・論理演算」に絞ってよい**。状態の不変条件を Go に訳そうとしない
+
+## 生成器の見積もりを直すべき点
+| 部品 | 元の見積もり | 直し | 理由 |
+|---|---|---|---|
+| b. 型の変換 | 2〜3 日 | 2〜3 日 (変えない) | ただし直和型の JSON を e と一緒に決める必要がある |
+| c. 不変条件→検証付きコンストラクタ | 2〜4 日 | **1〜2 日** | 対象はエンティティのフィールド制約だけでよい (判断ポイント 2) |
+| d. 操作→Handler interface | 1〜2 日 | 1.5〜2.5 日 | 操作の引数をエンティティ型にする規約と、`FromJson` で検証する instance の生成が要る |
+| e. JSON の一致 | 1〜2 日 | **2〜3 日** | derive の JSON は文字列とオブジェクトが混ざり、引数名も出る。Go 側に型ごとの decode/encode を生成する必要がある。手書きで約 40 行 / 型 |
+| f. 参照モデル CLI | 1〜2 日 | **0.5〜1 日** | Main は約 50 行で、変わるのは `Spec.step` の名前ぐらい。起動コストも問題なし |
+| g. rapid テストの生成 | 3〜4 日 | 3〜4 日 (変えない) | 見本は約 250 行。うち約 100 行はプロセス管理と decode で固定のコード (ライブラリにできる) |
+| **h. Lean 側の穴探し用の生成器 (新規)** | なし | **2〜3 日** | 仕様から Plausible の `Arbitrary` を作る (エンティティの範囲・参照・小さい定員)。シナリオ (初期状態 + 操作列) を 1 つの値として生成し、縮めを安定させる。どの不変条件が壊れたかを表示する |
+| **i. 「参照」の印 (新規)** | なし | **0.5〜1 日** | `confirm (id : Ref Reservation)` のような印。h と g の両方の生成器が使う |
+| 合計 | 11〜19 日 | **12.5〜21.5 日** | ほぼ同じ。中身の配分が c・f から e・h・i へ移る |
+
+ほかに気づいたこと:
+- 設計で決めておくべき規約: 操作の引数はエンティティ型にする / お金の不変条件のために台帳を状態に持つ / id は連番 / 状態を読む操作を入れる
+- 証明を楽にするなら、`Except` の do 記法を展開して `split` するタクティクを用意するとよい (操作ごとに同じ 15 行を繰り返した)。ただし証明は任意なので MVP には入れなくてよい
+- Phase 0 の作業時間は、LLM で約 40 分だった (16:15〜16:55、見積もりは 3〜5 人日)。人間が Lean に慣れていない場合の時間は、この実験からは分からない
+- 手順 6 (Quint との比較) はやっていない
