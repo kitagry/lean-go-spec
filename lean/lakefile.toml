@@ -12,3 +12,10 @@ name = "Reservation"
 [[lean_exe]]
 name = "refmodel"
 root = "Main"
+
+[[lean_lib]]
+name = "HoleHunt"
+
+[[lean_exe]]
+name = "holehunt"
+root = "HoleHuntMain"
