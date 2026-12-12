@@ -162,3 +162,30 @@ H3: K1 settledIsConsistent breaks after 5 operation(s)
 - `callerEach` の読み方が Lean と Go で違う。Lean は「操作がエラーを返す最初の id まで」、Go は「テストが見た id の数だけ」読み、途中でエラーが返るとテストを止める。行の途中で読む操作がエラーを返す仕様だと、Lean の穴探しは通り Go のテストは落ちる (今の例は全部の行が読める)
 - `Obs` を作るのは 1 歩ごとで、調べる不変条件が `Obs` を使わない場合も作る
 - 送る要求の型 `Out` は呼び先ごとの和型なので、反例の表示や Go 側には出てこない。反例は呼び出しを call id で示す (Phase 1 と同じ)
+
+## P3: 呼び先 2 つの合成 (Go 側、F1・F3・F6)
+
+### 作ったもの
+- codegen (P2 の commit に入っている): `lake exe lean-go-spec gen Examples.Store --out ... --go-package order --callee inventory=<dir> --callee payment=<dir>`。呼び先ごとに `<Dep>Client` の別名、モデル (`<pkg>test.Start`)、故障の層 (`<pkg>test.Faulty`) をつなぐ。故障の層は 1 つの `lgs.Net` を共有する (`deliverHeld` はどちらの呼び先の遅れた要求も流す)
+  - **F3 呼び先の config**: 呼び先の config (在庫の `[]inventory.Stock`) を呼ぶ側のテストが rapid で引き、呼び先のモデルの `Reset` に渡す。生成器は呼ぶ側のテストに呼び先の型の名前で作る (`drawinventoryStock`)
+  - **F6 サービスをまたぐ `Ref`**: 呼び先のモデルの `Reset` が返す行数 (`Examples.Inventory.Item: n`) を `refs` に入れるので、注文の `place` の明細 (`inventory.Line` の `sku`) は在庫に実在する品目と、存在しない品目 1 つから引かれる
+  - 利用者が書くのは `newTestHandler(inventory InventoryClient, payment PaymentClient) Handler` の 1 行
+- `go/examples/store/order/`: 生成物 (`types_gen.go` 105 行、`api_gen.go` 32 行、`system_gen_test.go` 159 行) と、手書きの実装 (`memory.go` 約 240 行)、バグ 4 種
+  - 実装は同期: `Place` は引当と課金を順に呼び、タイムアウトしたら同じキーで送り直し (1 回の呼び出しで 3 回まで送る)、それでも分からなければ脚を `pending` のまま返す。`Resume` で送り直す。補償 (release / refund) も同じ
+
+### 検出率
+`ORDER_BUG=<名前>`、シード 1〜20。バグなしは 100・1000 ケースとも 0/20。
+
+| バグ | 100 ケース | 1000 ケース | 縮めた反例 |
+|---|---|---|---|
+| `noRefundOnStockOut` (引当が失敗したら、課金を返さずにすぐ failed、H1 相当) | 20/20 | 20/20 | 品目なしの config で `place` (存在しない品目) → K1・K4 |
+| `newKeyPerRetry` (タイムアウトの再送で新しいキー) | 20/20 | 20/20 | `place` [課金が適用後に消える] → K1・K2 |
+| `timeoutIsFailure` (課金のタイムアウトを rejected とみなす、H3 相当) | 20/20 | 20/20 | `place` [課金が適用前に 2 回、適用後に 1 回消える] → K1・K4 |
+| `cancelOnlyStock` (取消で在庫だけ戻し、返金しない) | 20/20 | 20/20 | `place; cancel 0` → K1・K4 |
+
+- 最初は `cancelOnlyStock` を補償の共通の関数に入れていて、取消でなく「失敗したときの補償」で見つかっていた。取消のときだけに絞って測り直した (上の数字)
+- 縮めた反例の多くは、在庫の config を空にし、存在しない品目で引当を失敗させる。在庫が足りないより短いため。F6 (在庫に実在する品目を引く) が要るバグは、この 4 種には無かった
+- Phase 1 の shop の予約のバグ 4 種は、新しい codegen でも 1000 ケースで 20/20、バグなしは 0/20
+
+### コードレビュー (`/code-review high --fix`)
+正しさのバグは無かった。直したのは実装の書き方 4 件: 呼び出しごとにその呼び先のエラー型だけを「答え」とみなす (在庫の呼び出しが決済のエラーを受けない)、id の範囲の確かめを `uint64` で行う、名前付きの返り値の影を消す、フィールド名 `os` を `orders` に。直した後も検出率は同じ (4 種とも 100・1000 ケースで 20/20、バグなしは 0/20)。
