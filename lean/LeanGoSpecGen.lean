@@ -85,11 +85,30 @@ def writeGo (path : String) (body : String) : IO Unit := do
   gofmt path
   IO.println s!"wrote {path}"
 
-/-- The reference model's lake exe, and the variable that overrides its path. -/
-def modelExeOf (a : Args) (name : String) : ModelExe := {
-  exe := a.modelExe.getD s!"{name}-model"
-  -- A service name like `my-svc` must still give a name a shell can set.
-  env := s!"{name.map fun c => if c.isAlphanum then c.toUpper else '_'}_MODEL" }
+/-- The path from `dir` to `to`, both existing directories. -/
+def relPath (dir to : System.FilePath) : IO String := do
+  let parts (p : System.FilePath) : IO (List String) := do
+    return ((← IO.FS.realPath p).toString.splitOn "/").filter (!·.isEmpty)
+  let (d, t) := (← parts dir, ← parts to)
+  let common := (d.zip t).takeWhile (fun (x, y) => x == y) |>.length
+  let up := (d.drop common).map fun _ => ".."
+  return "/".intercalate (up ++ t.drop common)
+
+/-- The reference model's lake exe, the variable that overrides its path, and
+where it is from `dir`, the directory of the Go file that starts it. The model
+is an executable of the spec's lake package, which lake puts in `bin` beside the
+`lib/lean` that holds the spec's `.olean`s. -/
+def modelExeOf (a : Args) (name : String) (dir : String) : IO ModelExe := do
+  -- Found from the spec's build output rather than the working directory, so
+  -- running the codegen from elsewhere cannot write a wrong path into the Go.
+  let lib ← oleanRoot a.module
+  let build := (lib.parent.bind (·.parent)).getD lib
+  IO.FS.createDirAll dir
+  return {
+    exe := a.modelExe.getD s!"{name}-model"
+    -- A service name like `my-svc` must still give a name a shell can set.
+    env := s!"{name.map fun c => if c.isAlphanum then c.toUpper else '_'}_MODEL"
+    bin := (← relPath dir build) ++ "/bin" }
 
 /-- The caller of the module's system: its types (the callees' are referred
 to), its Handler and the callees' clients, and the system test. -/
@@ -131,7 +150,7 @@ def genSystem (a : Args) : IO Unit := do
   let sysInfo ← run (collectSystem sys)
   for w in info.warnings do IO.eprintln s!"lean-go-spec: warning: {w}"
   let test ← IO.ofExcept <| renderSystemTest info sysInfo a.module a.pkg callees.toList
-    (modelExeOf a sysInfo.name) (← specHash env a.module)
+    (← modelExeOf a sysInfo.name a.out) (← specHash env a.module)
   let pkgs := callees.toList.map (·.pkg)
   IO.FS.createDirAll a.out
   writeGo s!"{a.out}/types_gen.go" (renderTypes info a.module a.pkg pkgs)
@@ -146,14 +165,15 @@ def gen (a : Args) : IO Unit := do
   let (info, _) ← (collectService svc |>.run').toIO ctx { env }
   for w in info.warnings do IO.eprintln s!"lean-go-spec: warning: {w}"
   IO.FS.createDirAll s!"{a.out}/{a.pkg}test"
-  let model := modelExeOf a info.name
+  let model ← modelExeOf a info.name a.out
   let hash ← specHash env a.module
   let test ← IO.ofExcept <| renderSpecTest info a.module a.pkg model hash
+  let testModel ← modelExeOf a info.name s!"{a.out}/{a.pkg}test"
   let pkgPath ← goImportPath a.out
   for (file, body) in [("types_gen.go", renderTypes info a.module a.pkg),
                        ("api_gen.go", renderAPI info a.module a.pkg),
                        ("spec_gen_test.go", test),
-                       (s!"{a.pkg}test/model_gen.go", renderModel info a.module a.pkg pkgPath model hash),
+                       (s!"{a.pkg}test/model_gen.go", renderModel info a.module a.pkg pkgPath testModel hash),
                        (s!"{a.pkg}test/faults_gen.go", renderFaults info a.module a.pkg pkgPath)] do
     writeGo s!"{a.out}/{file}" body
 

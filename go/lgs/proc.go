@@ -15,15 +15,16 @@ import (
 	"testing"
 )
 
-// ModelPath returns $env if set, otherwise the lake build output for exe.
-func ModelPath(env, exe string) string {
+// ModelPath returns $env if set, otherwise exe in bin, a directory relative to
+// the file that calls it (the generated code knows where its lake package builds).
+func ModelPath(env, bin, exe string) string {
 	if p := os.Getenv(env); p != "" {
 		return p
 	}
-	// Resolved from this file rather than the test's working directory, so a
-	// caller package at any depth finds the same build output.
-	_, file, _, _ := runtime.Caller(0)
-	return filepath.Join(filepath.Dir(file), "../../lean/.lake/build/bin", exe)
+	// bin is relative to the generated file that calls this, so a test finds
+	// the build output of its spec's lake package whatever its working directory.
+	_, file, _, _ := runtime.Caller(1)
+	return filepath.Join(filepath.Dir(file), bin, exe)
 }
 
 // Proc is one model process. It serves every rapid run of a test, so process

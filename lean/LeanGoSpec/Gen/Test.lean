@@ -119,6 +119,9 @@ def renderRefTables (info : ServiceInfo) : String :=
 structure ModelExe where
   exe : String
   env : String
+  /-- Where lake puts the executables, relative to the directory of the
+  generated file that starts the model. -/
+  bin : String := ""
 
 /-- Draws the arguments of `op` in an action of the state machine: the code,
 the `ok` flags of the arguments a type might not hold, and the arguments in the
@@ -155,7 +158,7 @@ def renderSpecTest (info : ServiceInfo) (src : Name) (pkg : String) (model : Mod
     s!"// non-generated _test.go file:\n//\n//\tfunc newTestHandler({configParam}) Handler\n\n"
   out := out ++ s!"const specHash = {goString hash}\n\n"
   out := out ++ "func TestSpec(t *testing.T) {\n" ++
-    s!"\tm := lgs.StartModel(t, lgs.ModelPath({goString model.env}, {goString model.exe}), specHash)\n" ++
+    s!"\tm := lgs.StartModel(t, lgs.ModelPath({goString model.env}, {goString model.bin}, {goString model.exe}), specHash)\n" ++
     "\tctx := t.Context()\n\trapid.Check(t, func(t *rapid.T) {\n"
   let refTables := renderRefTables info
   let hasIds := !refTables.isEmpty

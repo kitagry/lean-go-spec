@@ -1,43 +1,36 @@
-import Examples.ReservationHoles
-import Examples.Payment
+import LeanGoSpecTest.Booking
+import LeanGoSpecTest.Shelf
 import LeanGoSpec.Hunt
 
-open LeanGoSpec LeanGoSpec.Hunt Examples.Reservation
+/-! The hole hunt (`LeanGoSpec.Hunt`) on the library's fixtures. -/
+
+open LeanGoSpec LeanGoSpec.Hunt
 
 namespace HuntTest
 
-derive_hunt_gens Examples.Reservation.service
+derive_hunt_gens Booking.service
+derive_hunt_gens Shelf.service
 
-def gens : service.Gens := hunt_gens% Examples.Reservation.service
+def booking : Booking.service.Gens := hunt_gens% Booking.service
+def shelf : Shelf.service.Gens := hunt_gens% Shelf.service
 
 def found (svc : Service) (g : svc.Gens) (inv : String) (seed : Nat) : Bool :=
   (huntSeed svc g (svc.invariants.filter (·.name == inv)) 1000 seed).isSome
 
--- Every hole is found with the derived generators, as with phase 0's tuned one.
-#guard found (Holes.service Holes.all) gens "I1 seatsWithinCapacity" 1
-#guard found (Holes.service { h1 := true }) gens "I4 cancelledNeverPaid" 1
-#guard found (Holes.service { h2 := true }) gens "I2 refundOnlyPaid" 1
-#guard found (Holes.service { h3 := true }) gens "I3 refundAtMostOnce" 1
--- The fixed spec keeps them all.
-#guard (huntSeed service gens service.invariants 1000 1).isNone
-
--- Shrinking renumbers references when it drops a create, so the
--- counterexample for H3 alone gets down to the five operations of phase 0.
-#guard match huntSeed (Holes.service { h3 := true }) gens
-    ((Holes.service {}).invariants.filter (·.name == "I3 refundAtMostOnce")) 1000 1 with
-  | some (sc, _) => sc.ops.length ≤ 5
+-- A hole reached through `Ref`s to rows the operations create.
+#guard found (Booking.withHoles { retake := true }) booking "B1 usedMatches" 1
+#guard (huntSeed Booking.service booking Booking.service.invariants 1000 1).isNone
+-- Shrinking renumbers the `Ref`s after a dropped `add`, so the counterexample
+-- gets down to `add; take 0; take 0`.
+#guard match huntSeed (Booking.withHoles { retake := true }) booking
+    (Booking.service.invariants) 1000 1 with
+  | some (sc, _) => sc.ops.length ≤ 3
   | none => false
 
--- A plain structure argument (the payment key) gets a generator too, and the
--- payment spec keeps its ledger free of duplicate keys.
-derive_hunt_gens Examples.Payment.service
-
-#guard (huntSeed Examples.Payment.service (hunt_gens% Examples.Payment.service)
-  Examples.Payment.service.invariants 1000 1).isNone
-
-end HuntTest
-
-namespace HuntTest
+-- A hole reached through `Ref`s to rows only the config makes: the generator
+-- knows how many there are (`Rows`).
+#guard found (Shelf.withHoles { overdraw := true }) shelf "S1 noOverdraw" 1
+#guard (huntSeed Shelf.service shelf Shelf.service.invariants 1000 1).isNone
 
 /-- A config no value satisfies: 0..20 never reaches 50. -/
 structure Big where
@@ -67,6 +60,11 @@ derive_hunt_gens HuntTest.unconfigurable
 -- No scenario could be drawn, so "nothing broke" would be a lie: the count says so.
 #guard (huntSeedN unconfigurable (hunt_gens% HuntTest.unconfigurable)
   unconfigurable.invariants 100 1).2 == 0
-#guard (huntSeedN service gens service.invariants 100 1).2 == 100
+#guard (huntSeedN Booking.service booking Booking.service.invariants 100 1).2 == 100
+
+-- `#hunt` itself elaborates and prints the result.
+/-- info: no invariant broke in 1000 scenarios -/
+#guard_msgs in
+#hunt Booking.service
 
 end HuntTest

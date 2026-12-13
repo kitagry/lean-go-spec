@@ -10,7 +10,7 @@ import (
 	"github.com/kitagry/lean-go-spec/go/lgs"
 )
 
-const specHash = "812313105011773913"
+const specHash = "17724978381661450631"
 
 // Model is Fixture.service served by its Lean reference model, as a fixture.Handler.
 // An error that is not the spec's means the model process misbehaved.
@@ -21,7 +21,7 @@ var _ fixture.Handler = (*Model)(nil)
 // Start starts one model process for the whole test; call Reset for each run.
 func Start(t testing.TB) *Model {
 	t.Helper()
-	return &Model{m: lgs.StartModel(t, lgs.ModelPath("FIXTURE_MODEL", "fixture-model"), specHash)}
+	return &Model{m: lgs.StartModel(t, lgs.ModelPath("FIXTURE_MODEL", "../../../../lean/.lake/build/bin", "fixture-model"), specHash)}
 }
 
 // Reset starts a new run. It returns how many rows of each table the config

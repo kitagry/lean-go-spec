@@ -16,10 +16,10 @@ import (
 //
 //	func newTestHandler() Handler
 
-const specHash = "812313105011773913"
+const specHash = "17724978381661450631"
 
 func TestSpec(t *testing.T) {
-	m := lgs.StartModel(t, lgs.ModelPath("FIXTURE_MODEL", "fixture-model"), specHash)
+	m := lgs.StartModel(t, lgs.ModelPath("FIXTURE_MODEL", "../../../lean/.lake/build/bin", "fixture-model"), specHash)
 	ctx := t.Context()
 	rapid.Check(t, func(t *rapid.T) {
 		refs := lgs.NewRefs(refTables)

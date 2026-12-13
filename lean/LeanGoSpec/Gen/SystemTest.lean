@@ -104,7 +104,7 @@ def renderSystemTest (info : ServiceInfo) (sys : SystemInfo) (src : Name) (pkg :
   for c in callees do
     out := out ++ s!"\t{modelLocal c} := {c.pkg.pkg}test.Start(t)\n"
   out := out ++
-    s!"\tsys := lgs.StartModel(t, lgs.ModelPath({goString model.env}, {goString model.exe}), systemSpecHash)\n" ++
+    s!"\tsys := lgs.StartModel(t, lgs.ModelPath({goString model.env}, {goString model.bin}, {goString model.exe}), systemSpecHash)\n" ++
     "\tctx := t.Context()\n\trapid.Check(t, func(t *rapid.T) {\n"
   out := out ++ (if hasIds then "\t\trefs := lgs.NewRefs(refTables)\n" else "\t\trefs := lgs.NewRefs(nil)\n")
   -- The callees' configs first: the rows they create can be referred to by the

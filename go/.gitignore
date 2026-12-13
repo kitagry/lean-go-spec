@@ -1,5 +1,3 @@
-reservation/testdata/
-compose/*/testdata/
 # rapid writes a .fail file per failing run (planted-bug runs make many).
 # A slash in the middle anchors a pattern to this directory, so match at any depth.
 **/testdata/rapid/

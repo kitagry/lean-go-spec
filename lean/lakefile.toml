@@ -1,5 +1,5 @@
-name = "reservation"
-defaultTargets = ["LeanGoSpecTest", "Examples", "lean-go-spec", "reservation-model", "fixture-model", "payment-model", "shop-model", "inventory-model", "store-model"]
+name = "lean-go-spec"
+defaultTargets = ["LeanGoSpec", "LeanGoSpecTest", "lean-go-spec", "fixture-model"]
 
 [[require]]
 name = "plausible"
@@ -9,11 +9,10 @@ rev = "v4.36.0"
 [[lean_lib]]
 name = "LeanGoSpec"
 
+# The library's own checks (`#guard`), on small specs of their own. The
+# examples, and the checks that use them, are the package in ../examples.
 [[lean_lib]]
 name = "LeanGoSpecTest"
-
-[[lean_lib]]
-name = "Examples"
 
 [[lean_exe]]
 name = "lean-go-spec"
@@ -21,41 +20,5 @@ root = "LeanGoSpecGen"
 supportInterpreter = true
 
 [[lean_exe]]
-name = "reservation-model"
-root = "Examples.ReservationMain"
-
-[[lean_exe]]
 name = "fixture-model"
 root = "LeanGoSpecTest.FixtureMain"
-
-[[lean_exe]]
-name = "reservation-hunt"
-root = "Examples.ReservationHunt"
-
-[[lean_exe]]
-name = "payment-model"
-root = "Examples.PaymentMain"
-
-[[lean_exe]]
-name = "shop-hunt"
-root = "Examples.ShopHunt"
-
-[[lean_exe]]
-name = "shop-model"
-root = "Examples.ShopMain"
-
-[[lean_exe]]
-name = "inventory-model"
-root = "Examples.InventoryMain"
-
-[[lean_exe]]
-name = "inventory-hunt"
-root = "Examples.InventoryHunt"
-
-[[lean_exe]]
-name = "store-hunt"
-root = "Examples.StoreHunt"
-
-[[lean_exe]]
-name = "store-model"
-root = "Examples.StoreMain"

@@ -1,0 +1,79 @@
+name = "lean-go-spec-examples"
+defaultTargets = ["Reservation", "Payment", "Inventory", "Shop", "Store", "ExamplesTest",
+  "reservation-model", "payment-model", "inventory-model", "shop-model", "store-model"]
+
+[[require]]
+name = "lean-go-spec"
+path = "../lean"
+
+# One library per example. The directory is the Go package (lowercase), the
+# Lean modules inside it start with a capital, as Lean modules do.
+[[lean_lib]]
+name = "Reservation"
+srcDir = "reservation"
+
+[[lean_lib]]
+name = "Payment"
+srcDir = "payment"
+
+[[lean_lib]]
+name = "Inventory"
+srcDir = "inventory"
+
+[[lean_lib]]
+name = "Shop"
+srcDir = "shop"
+
+[[lean_lib]]
+name = "Store"
+srcDir = "store"
+
+# The examples' own checks (`#guard`): the reference models' answers and the
+# planted holes the hunt finds.
+[[lean_lib]]
+name = "ExamplesTest"
+
+[[lean_exe]]
+name = "reservation-model"
+srcDir = "reservation"
+root = "Reservation.Main"
+
+[[lean_exe]]
+name = "reservation-hunt"
+srcDir = "reservation"
+root = "Reservation.Hunt"
+
+[[lean_exe]]
+name = "payment-model"
+srcDir = "payment"
+root = "Payment.Main"
+
+[[lean_exe]]
+name = "inventory-model"
+srcDir = "inventory"
+root = "Inventory.Main"
+
+[[lean_exe]]
+name = "inventory-hunt"
+srcDir = "inventory"
+root = "Inventory.Hunt"
+
+[[lean_exe]]
+name = "shop-model"
+srcDir = "shop"
+root = "Shop.Main"
+
+[[lean_exe]]
+name = "shop-hunt"
+srcDir = "shop"
+root = "Shop.Hunt"
+
+[[lean_exe]]
+name = "store-model"
+srcDir = "store"
+root = "Store.Main"
+
+[[lean_exe]]
+name = "store-hunt"
+srcDir = "store"
+root = "Store.Hunt"

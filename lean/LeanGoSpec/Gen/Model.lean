@@ -48,7 +48,7 @@ def renderModel (info : ServiceInfo) (src : Name) (pkg pkgPath : String) (model 
     s!"var _ {pkg}.Handler = (*Model)(nil)\n\n" ++
     "// Start starts one model process for the whole test; call Reset for each run.\n" ++
     "func Start(t testing.TB) *Model {\n\tt.Helper()\n" ++
-    s!"\treturn &Model\{m: lgs.StartModel(t, lgs.ModelPath({goString model.env}, {goString model.exe}), specHash)}\n}\n\n"
+    s!"\treturn &Model\{m: lgs.StartModel(t, lgs.ModelPath({goString model.env}, {goString model.bin}, {goString model.exe}), specHash)}\n}\n\n"
   match info.config with
   | some ty =>
     out := out ++ resetDoc ++ s!"func (m *Model) Reset(config {(ty.qualify pkg).render}) (map[string]uint32, error) \{ return m.m.ResetTo(config) }\n\n"

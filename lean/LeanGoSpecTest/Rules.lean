@@ -1,4 +1,4 @@
-import Examples.Reservation
+import LeanGoSpecTest.Booking
 import LeanGoSpec
 import LeanGoSpec.Gen.Collect
 
@@ -242,7 +242,7 @@ run_meta do
   let info ← collectService ``noRead
   unless info.warnings.any (fun w => (w.splitOn "reads").length > 1) do
     throwError "noRead: {info.warnings}"
-  let info ← collectService ``Examples.Reservation.service
+  let info ← collectService ``Booking.service
   unless info.warnings.isEmpty do throwError "reservation: {info.warnings}"
   -- Names that are the same in Go are an error, not a Go compile error later.
   let e ← genError ``clashOps

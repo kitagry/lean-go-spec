@@ -78,9 +78,21 @@ def serve (svc : Service) (hash : String) : IO UInt32 := do
     stdout.flush
   return 0
 
+/-- The directory that holds the `.olean` files of `m`'s package (lake builds
+each package into its own `.lake/build/lib/lean`). -/
+def oleanRoot (m : Name) : IO System.FilePath := do
+  let mut dir := (← findOLean m).parent.getD "."
+  for _ in [1:m.components.length] do dir := dir.parent.getD dir
+  return dir
+
 /-- The modules whose sources make up the spec `mod`: itself and what it
-imports from the same package (same root name). -/
-def specModules (env : Environment) (mod : Name) : Array Name := Id.run do
+imports from the same lake package. For a user's spec the libraries LeanGoSpec
+and Plausible are other packages; a spec inside this package (the fixture)
+counts the LeanGoSpec modules it imports too, so a library change asks for its
+Go to be regenerated. A spec split across libraries of one package, such as a
+system and the services it calls, is one spec. -/
+def specModules (env : Environment) (mod : Name) : IO (Array Name) := do
+  let root ← oleanRoot mod
   let mut todo := #[mod]
   let mut seen : Array Name := #[]
   while h : todo.size > 0 do
@@ -90,14 +102,14 @@ def specModules (env : Environment) (mod : Name) : Array Name := Id.run do
     seen := seen.push m
     if let some idx := env.getModuleIdx? m then
       for i in env.header.moduleData[idx.toNat]!.imports do
-        if i.module.getRoot == mod.getRoot then todo := todo.push i.module
+        if (← oleanRoot i.module) == root then todo := todo.push i.module
   return seen.qsort (·.toString < ·.toString)
 
 /-- Hashes the compiled `.olean`s: lake puts only build outputs on the search
 path, and an `.olean` changes whenever its spec does. -/
 def specHash (env : Environment) (mod : Name) : IO String := do
   let mut h : UInt64 := 7
-  for m in specModules env mod do
+  for m in ← specModules env mod do
     h := mixHash h (hash (← IO.FS.readBinFile (← findOLean m)))
   return s!"{h}"
 
