@@ -1,8 +1,8 @@
 # lean-go-spec
 
 Write the spec of an API in Lean. lean-go-spec searches the spec for holes, then
-generates Go types, a handler interface and tests that hold your Go
-implementation to the spec.
+generates Go types, a handler interface and tests that check your Go
+implementation against the spec.
 
 **Status: proof of concept.** See [Status and limitations](#status-and-limitations).
 
@@ -25,8 +25,11 @@ lean-go-spec targets both:
   an invariant.
 - **Drift from the spec.** The same spec, compiled into a command (the
   *reference model*), is the expected answer in generated Go tests. The tests
-  send the same operations to your implementation and to the model, and compare
-  every answer.
+  send the same random operations to your implementation and to the model, and
+  compare every answer.
+
+Both are random testing, not proof: they find what the invariants you write can
+see, in the scenarios they try.
 
 ## How it works
 
@@ -50,8 +53,8 @@ flowchart LR
 |---|---|
 | The spec in Lean: types and their rules, operations as a step function, invariants | A hunt for holes in the spec, with shrunk counterexamples |
 | Your Go implementation of the generated `Handler` interface | Go types whose constructors check the rules (`NewSeats`), the `Handler` interface, an HTTP layer |
-| One function that hands your implementation to the tests | A [rapid](https://github.com/flyingmutant/rapid) test that compares your implementation with the reference model, operation by operation; a test that sends broken requests to the HTTP layer and the model |
-| For a service that calls others: how it sends requests and takes replies | Tests that run your service against the other services' specs as mocks, with faults on every call (lost requests and replies, delays, duplicates), checking invariants over all of them |
+| One function in a `_test.go` file that hands your implementation to the tests: `func newTestHandler(config Capacity) Handler` | A [rapid](https://github.com/flyingmutant/rapid) test that compares your implementation with the reference model, operation by operation; a test that sends broken requests to the HTTP layer and the model |
+| For a service that calls others: in the Lean spec, which requests each operation sends and what each reply does | Tests that run your service against the other services' specs as mocks, with faults on every call (lost requests and replies, delays, duplicates), checking invariants over all of them |
 
 Terms used below:
 
@@ -59,7 +62,8 @@ Terms used below:
 - **entity**: a type with rules, such as "seats is between 1 and 10". In Go only
   its constructor makes a value, so a value always keeps its rules.
 - **invariant**: a property that must hold after every operation, such as "the
-  confirmed seats do not exceed the capacity".
+  confirmed seats do not exceed the capacity". You name each one in the spec
+  (`I1 seatsWithinCapacity`, `J1 atMostOneCharge`); the outputs below use those names.
 - **hole**: a way for a sequence of operations allowed by the spec to break an invariant.
 - **hunt**: the search for holes by random scenarios.
 - **config**: the value a fresh service starts with (a capacity, the initial
@@ -78,13 +82,26 @@ Terms used below:
 - **Proofs are there if you want them.** When random scenarios are not enough,
   the same spec can be proved correct with ordinary Lean. Nothing here requires
   it.
-- **You need little Lean.** The DSL is plain Lean structures, inductive types and
-  functions with a few marks; the examples show every form it uses.
+- **A small part of Lean is enough.** A spec is structures, inductive types (enums
+  whose cases can carry values) and functions with a few marks; no tactics or
+  proofs. It still reads as Lean: the step function below uses Lean's `do`
+  notation for errors, explained under [A taste](#a-taste). The
+[tutorial](docs/tutorial.md) builds a spec from an empty file.
 
 ## A taste
 
-A reservation service, from [`examples/reservation`](examples/reservation/Reservation.lean).
-In Lean:
+A reservation service, from [`examples/reservation`](examples/reservation/Reservation.lean)
+(helpers such as `find`, `update` and `confirmedSeats` are left out). Reading the
+Lean as a Go programmer:
+
+- `Except ApiError T` is a value or an error, like Go's `(T, error)`; inside `do`,
+  `let r ← find s id` is "call `find`, return early if it failed".
+- `.soldOut` is the `soldOut` case of the type expected there (here `ApiError`).
+- `{ r with status := .confirmed }` is a copy of `r` with one field changed.
+- `op.Resp` is the result type of the operation `op`, given per operation
+  (`create` returns the new id, `confirm` returns nothing).
+- `payments` is a counter only the spec keeps, so invariants can talk about
+  money; it never reaches Go.
 
 ```lean
 /-- Seats of one reservation. -/
@@ -162,7 +179,10 @@ refused), caught by the generated test against the reference model:
     spec_gen_test.go:32: [rapid] draw action: "confirm"
 ```
 
-The failing case is shrunk: a capacity of 1, one reservation of 1 seat, confirm it.
+The failing case is shrunk: a capacity of 1, one reservation of 1 seat, confirm
+it. `model answered null` means the spec says the confirm succeeds (it returns
+nothing); the handler answered the error `soldOut`. `spec_gen_test.go` is one of
+the generated files in your package; `model.go` is in the library.
 
 ## Quickstart
 
@@ -192,9 +212,10 @@ The last line is `Build completed successfully (137 jobs).`
 
 **3. Hunt for holes in the shop spec.** [`shop`](examples/shop) is a
 reservation service that calls a payment service.
-[`Shop/Demo.lean`](examples/shop/Shop/Demo.lean) hunts twice: once with a hole
-open (a timed-out charge is resent with a new idempotency key), once on the
-fixed spec.
+[`Shop/Demo.lean`](examples/shop/Shop/Demo.lean) holds two `#hunt` commands
+(a hunt is a Lean command that runs when Lean checks the file): one with a hole
+open (a timed-out charge is resent with a new idempotency key), one on the fixed
+spec.
 
 ```sh
 lake env lean shop/Shop/Demo.lean
@@ -213,10 +234,11 @@ no invariant broke in 1000 scenarios
 ```
 
 Read the counterexample as: create a reservation for 16; confirm it, which sends
-charge call 0; the reservation service stops waiting for call 0 and sends the
-charge again as call 1 (with a new key); the network delivers call 1, then the
-late call 0. Two charges for one reservation break invariant J1. (`config` is
-empty: neither service has one.)
+charge call 0; `timeout call=0`: the reservation service stops waiting for call 0
+and, as the spec with the hole says, sends the charge again as call 1 with a new
+key; the network delivers call 1, then the late call 0. Two charges for one
+reservation break invariant J1. (`config` lists each service's config; `null`
+means none, and neither service has one.)
 
 **4. Test the Go implementation of the shop against the specs:**
 
@@ -230,7 +252,12 @@ ok  	github.com/kitagry/lean-go-spec/examples/shop	0.403s
 
 (The time varies.) The test runs the reservation service against the payment
 service's reference model, with a fault picked on every call, and checks the
-invariants after every operation.
+invariants after every operation. The Go tests start the reference models that
+`lake build` built, so running them needs the Lean toolchain too (in CI as well).
+
+The generated Go files are committed. `go generate ./...` reruns the codegen
+(`lake exe lean-go-spec gen`, called from each example's `gen.go`) after a spec
+changes.
 
 **5. Plant the double-charge bug in the Go implementation and test again:**
 
@@ -254,7 +281,8 @@ FAIL
 ```
 
 The first charge went through but its reply was lost (`lostAfterApply`); the
-retry used a new key (`attempt: 1`) and charged again. `-rapid.seed=1` makes
+retry used a new key (`attempt: 1`) and charged again. (rapid also prints lines
+the README leaves out, among them how to reproduce the case with a seed of its own.) `-rapid.seed=1` makes
 the run repeatable; without it rapid picks a seed and finds the bug too. rapid
 saves the failing case under `shop/testdata/rapid/` and replays it first next
 time, so a second run says `failed after 0 tests`.
@@ -267,8 +295,8 @@ To build a service of your own from an empty directory, follow the
 | Tool | What it does | Difference |
 |---|---|---|
 | TLA+, Quint | Model checking of designs | Find holes in a design, but generate no code and no tests for the implementation. lean-go-spec's hunt is random, not exhaustive |
-| rapid (or other property-based testing) alone | Random tests of Go code | You write the model and the generators by hand, and nothing checks the model itself. Here both come from the spec, and the spec is hunted for holes first |
-| Pact | Contract tests from recorded examples | Checks the examples you recorded. Here the other service's whole spec is the mock |
+| rapid (or other property-based testing) alone | Random tests of Go code | You write the model and the generators by hand, and nothing checks the model itself. Here both come from the spec, and the spec is hunted for holes against the invariants you write |
+| Pact | Contract tests from recorded examples | Checks the examples you recorded. Here the other service's whole spec is the mock, which needs that spec written in Lean too |
 | OpenAPI code generators | Types and servers from a schema | The shape of requests only. Here the behavior is specified and tested too |
 | Dafny, Gobra | Verify the code itself | Prove the implementation correct, with more effort. Here the implementation is tested against the spec, not proved |
 
