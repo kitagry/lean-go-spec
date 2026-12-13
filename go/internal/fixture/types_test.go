@@ -3,6 +3,7 @@ package fixture
 import (
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"testing"
 )
 
@@ -45,6 +46,22 @@ func TestPlainStructFields(t *testing.T) {
 	it.Tags = []string{"a"}
 	it.Note = nil
 	_ = ItemID(0)
+}
+
+// A list is read element by element as the Lean model reads it: a null element
+// is malformed, not the zero value.
+func TestListElementsDecodeStrictly(t *testing.T) {
+	item := `{"name":"a","window":{"lo":1,"hi":2},"total":1,"note":null,"tags":%s}`
+	var it Item
+	if err := json.Unmarshal(fmt.Appendf(nil, item, `["a","b"]`), &it); err != nil || len(it.Tags) != 2 {
+		t.Fatalf("tags [a b] = %v, %v", it.Tags, err)
+	}
+	if err := json.Unmarshal(fmt.Appendf(nil, item, `["a",null]`), &it); err == nil {
+		t.Error("a null tag was taken")
+	}
+	if err := json.Unmarshal(fmt.Appendf(nil, item, `null`), &it); err == nil {
+		t.Error("null tags were taken")
+	}
 }
 
 func isRule(err error, rule string) bool {

@@ -93,12 +93,14 @@ def mkStructInstance (structName : Name) : TermElabM Command := do
       `(instance : LeanGoSpec.Api $tyId where
           enc := fun $x => Lean.Json.mkObj [$[($keys, LeanGoSpec.Api.enc $projs)],*]
           dec := fun $j => do
+            LeanGoSpec.onlyKeys $j [$keys,*]
             $[let $vars:ident ← $getters:term]*
             ($validate $vars*).mapError LeanGoSpec.DecodeError.invalid)
   else
     `(instance : LeanGoSpec.Api $tyId where
         enc := fun $x => Lean.Json.mkObj [$[($keys, LeanGoSpec.Api.enc $projs)],*]
         dec := fun $j => do
+          LeanGoSpec.onlyKeys $j [$keys,*]
           $[let $vars:ident ← $getters:term]*
           return { $[$(data.map mkIdent):ident := $vars],* })
 
@@ -134,7 +136,9 @@ def mkInductInstance (indName : Name) : TermElabM Command := do
     let decRhs ← ctors.mapM fun (c, fs) => do
       let vars := fs.map fun f => mkIdent (Name.mkSimple s!"f_{f}")
       let getters ← fs.mapM fun f => `(LeanGoSpec.field $j $(Syntax.mkStrLit f.toString))
+      let keys := fs.map fun f => Syntax.mkStrLit f.toString
       `(do
+          LeanGoSpec.onlyKeys $j (LeanGoSpec.tagKey :: [$keys,*])
           $[let $vars:ident ← $getters:term]*
           return $(mkIdent c):ident $vars*)
     `(instance : LeanGoSpec.Api $tyId where

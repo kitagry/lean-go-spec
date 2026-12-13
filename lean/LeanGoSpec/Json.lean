@@ -45,13 +45,30 @@ def field [Api α] (j : Json) (k : String) : Except DecodeError α := do
 def getTag (j : Json) : Except DecodeError String :=
   liftShape (j.getObjValAs? String tagKey)
 
+/-- The object `j` has no key outside `keys`: a misspelled key is an error, not
+silently ignored. The Go side rejects the same keys. -/
+def onlyKeys (j : Json) (keys : List String) : Except DecodeError Unit := do
+  let kvs ← liftShape j.getObj?
+  for (k, _) in kvs.toArray do
+    unless keys.contains k do throw (.shape s!"unknown key {k}")
+
+/-- Numbers past what the Go side holds (`uint64` for `Nat`, `int64` for `Int`)
+break a rule of the value rather than its shape: Lean would take them, Go
+cannot, and the two answer `invalidInput` alike. -/
+def natLimit : Nat := 2 ^ 64
+
 instance : Api Nat where
   enc n := toJson n
-  dec j := liftShape (fromJson? j)
+  dec j := do
+    let n : Nat ← liftShape (fromJson? j)
+    if n < natLimit then return n else throw (.invalid s!"{n} does not fit Go's uint64")
 
 instance : Api Int where
   enc n := toJson n
-  dec j := liftShape (fromJson? j)
+  dec j := do
+    let n : Int ← liftShape (fromJson? j)
+    if -(2 ^ 63 : Int) ≤ n && n < 2 ^ 63 then return n
+    else throw (.invalid s!"{n} does not fit Go's int64")
 
 instance : Api String where
   enc s := toJson s

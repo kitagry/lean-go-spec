@@ -67,4 +67,32 @@ def isShape [Api α] (s : String) : Bool :=
 -- The generated validator names the broken rule.
 #guard match Seats.validate 11 with | .error msg => msg == "hmax: val ≤ 10" | .ok _ => false
 
+/-- Decode `s` as a `T`, and say how it went: `ok`, `shape` or `invalid`. -/
+def kind (T : Type) [Api T] (s : String) : String :=
+  match Json.parse s with
+  | .error _ => "parse"
+  | .ok j => match (Api.dec j : Except DecodeError T) with
+    | .ok _ => "ok"
+    | .error (.shape _) => "shape"
+    | .error (.invalid _) => "invalid"
+
+-- A key the type does not have is a shape error, as on the Go side (Q2 of the B plan).
+#guard kind Key "{\"res\":1,\"attempt\":2}" == "ok"
+#guard kind Key "{\"res\":1,\"attempt\":2,\"x\":0}" == "shape"
+#guard kind Key "{\"res\":1}" == "shape"
+#guard kind Op "{\"$tag\":\"ledger\",\"x\":0}" == "shape"
+#guard kind Op "{\"$tag\":\"create\",\"seats\":1,\"x\":0}" == "shape"
+-- Numbers Go cannot hold break a rule; numbers that are not integers are shape errors.
+#guard kind Key "{\"res\":18446744073709551615,\"attempt\":0}" == "ok"
+#guard kind Key "{\"res\":18446744073709551616,\"attempt\":0}" == "invalid"
+#guard kind Key "{\"res\":1.5,\"attempt\":0}" == "shape"
+#guard kind Key "{\"res\":-1,\"attempt\":0}" == "shape"
+#guard kind Key "{\"res\":1e2,\"attempt\":0}" == "ok"
+#guard kind Seats "4294967296" == "invalid"
+#guard kind (Ref Status) "4294967295" == "ok"
+#guard kind (Ref Status) "4294967296" == "invalid"
+#guard kind Int "9223372036854775807" == "ok"
+#guard kind Int "9223372036854775808" == "invalid"
+#guard kind Int "-9223372036854775809" == "invalid"
+
 end JsonTest

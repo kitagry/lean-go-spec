@@ -1,5 +1,6 @@
 import LeanGoSpec
 import LeanGoSpec.Gen.SystemTest
+import LeanGoSpec.Gen.HTTP
 import LeanGoSpec.Serve
 
 /-!
@@ -156,6 +157,12 @@ def genSystem (a : Args) : IO Unit := do
   writeGo s!"{a.out}/types_gen.go" (renderTypes info a.module a.pkg pkgs)
   writeGo s!"{a.out}/api_gen.go" (renderAPI info a.module a.pkg pkgs)
   writeGo s!"{a.out}/system_gen_test.go" test
+  -- The caller's own reference model (its `send` without the calls) checks the
+  -- HTTP layer's decoding.
+  let callerModel ← modelExeOf a s!"{sysInfo.name}-caller" a.out
+  writeGo s!"{a.out}/http_gen.go" (renderHTTP info a.module a.pkg pkgs)
+  writeGo s!"{a.out}/http_gen_test.go"
+    (← IO.ofExcept <| renderCallerHTTPTest info a.module a.pkg callees.toList callerModel)
 
 def gen (a : Args) : IO Unit := do
   initSearchPath (← findSysroot)
@@ -173,6 +180,8 @@ def gen (a : Args) : IO Unit := do
   for (file, body) in [("types_gen.go", renderTypes info a.module a.pkg),
                        ("api_gen.go", renderAPI info a.module a.pkg),
                        ("spec_gen_test.go", test),
+                       ("http_gen.go", renderHTTP info a.module a.pkg),
+                       ("http_gen_test.go", ← IO.ofExcept <| renderHTTPTest info a.module a.pkg model),
                        (s!"{a.pkg}test/model_gen.go", renderModel info a.module a.pkg pkgPath testModel hash),
                        (s!"{a.pkg}test/faults_gen.go", renderFaults info a.module a.pkg pkgPath)] do
     writeGo s!"{a.out}/{file}" body

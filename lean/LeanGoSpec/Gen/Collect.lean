@@ -288,9 +288,11 @@ top-level names, each type's fields and parameters. -/
 def checkNames (c : Collected) : MetaM Unit := do
   let decls := c.decls.filter (!·.goName.contains '.')
   let mut top : Array (String × String) := c.consts.map fun (n, _) => (s!"constant {n}", n)
-  -- Declared next to the types (`renderAPI`, `renderTypes`).
+  -- Declared next to the types (`renderAPI`, `renderTypes`, `renderHTTP`).
   top := top.push ("the Handler interface", "Handler")
-  if decls.any (· matches .entity ..) then top := top.push ("the entities' error", "ValidationError")
+  -- Every package has it: the decoding helpers report numbers Go cannot hold with it.
+  top := top.push ("the entities' error", "ValidationError")
+  top := top.push ("the HTTP handler", "NewHTTPHandler")
   for d in decls do
     match d with
     | .entity lean name _ fields _ =>
@@ -383,6 +385,8 @@ def collectServiceExpr (svc : Expr) (decl : Name) (external : List (NameSet × S
     checkUnique "Handler methods" (ops.map (fun o => (toString o.ctor, o.name)) |>.push ("the model's Reset", "Reset"))
     for o in ops do
       checkUnique s!"parameters of {o.ctor}" (o.args.map fun a => (toString a.lean, a.go))
+      -- The HTTP layer's request struct (`renderHTTP`) exports them, so `x` and `X` clash there.
+      checkUnique s!"fields of the HTTP request of {o.ctor}" (o.args.map fun a => (toString a.lean, a.go.capitalize))
       -- The adapters and the test add `_` to their own names, so `op` and `op?`
       -- are both `op_` there even though they differ in the Handler.
       checkUnique s!"parameters of {o.ctor} in the model adapter"

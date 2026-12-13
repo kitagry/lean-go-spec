@@ -2,4 +2,4 @@
 // of the payment service, generated from Shop.lean.
 package shop
 
-//go:generate ../gen.sh Shop shop shop shop-model payment-model -- --callee payment=payment
+//go:generate ../gen.sh Shop shop shop shop-model shop-caller-model payment-model -- --callee payment=payment

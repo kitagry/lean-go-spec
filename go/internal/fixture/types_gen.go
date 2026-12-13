@@ -3,8 +3,14 @@
 package fixture
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"math"
+	"math/big"
+	"slices"
+	"strconv"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -22,6 +28,115 @@ type ValidationError struct {
 
 func (e *ValidationError) Error() string {
 	return fmt.Sprintf("%s: %v violates %s", e.Type, e.Value, e.Rule)
+}
+
+// RuleViolation marks an input that broke a rule (the spec's invalidInput), so
+// code that decodes another package's types can tell it from a malformed one.
+func (e *ValidationError) RuleViolation() {}
+
+// decodeObject reads a JSON object with no key outside keys, as the Lean model
+// reads one. The model then reads the keys in order and stops at the first
+// value that is missing, malformed or breaks a rule, so the callers do the same
+// with decodeKey, field by field.
+func decodeObject(b []byte, typ string, keys ...string) (map[string]jsontext.Value, error) {
+	if jsontext.Value(b).Kind() != '{' {
+		return nil, fmt.Errorf("%s: expected an object, got %s", typ, b)
+	}
+	var m map[string]jsontext.Value
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, fmt.Errorf("%s: %w", typ, err)
+	}
+	for k := range m {
+		if !slices.Contains(keys, k) {
+			return nil, fmt.Errorf("%s: unknown key %q", typ, k)
+		}
+	}
+	return m, nil
+}
+
+// decodeKey is the value of key k, which must be there.
+func decodeKey(m map[string]jsontext.Value, typ, k string) (jsontext.Value, error) {
+	raw, ok := m[k]
+	if !ok {
+		return nil, fmt.Errorf("%s: missing key %q", typ, k)
+	}
+	return raw, nil
+}
+
+// decodeNotNull decodes a value JSON null cannot stand for (only an Option can be null).
+func decodeNotNull(raw jsontext.Value, typ string, v any) error {
+	if raw.Kind() == 'n' {
+		return fmt.Errorf("%s: unexpected null", typ)
+	}
+	if err := json.Unmarshal(raw, v); err != nil {
+		return fmt.Errorf("%s: %w", typ, err)
+	}
+	return nil
+}
+
+// jsonInteger reads a JSON number as Lean reads an integer: its decimal digits
+// must not outnumber its exponent (1e2 and 1.5e1 are integers, 1.0 is not).
+func jsonInteger(raw jsontext.Value) (*big.Int, error) {
+	if raw.Kind() != '0' {
+		return nil, fmt.Errorf("expected a number, got %s", raw)
+	}
+	s := string(raw)
+	neg := strings.HasPrefix(s, "-")
+	s = strings.TrimPrefix(s, "-")
+	base, expText, hasExp := strings.Cut(strings.ToLower(s), "e")
+	exp := 0
+	if hasExp {
+		e, err := strconv.Atoi(strings.TrimPrefix(expText, "+"))
+		if err != nil {
+			return nil, fmt.Errorf("%s is not an integer", raw)
+		}
+		exp = e
+	}
+	ip, fp, _ := strings.Cut(base, ".")
+	shift := exp - len(fp)
+	if shift < 0 {
+		return nil, fmt.Errorf("%s is not an integer", raw)
+	}
+	n, ok := new(big.Int).SetString(ip+fp, 10)
+	if !ok {
+		return nil, fmt.Errorf("%s is not an integer", raw)
+	}
+	// Past any Go integer either way; spares a huge power of ten.
+	shift = min(shift, 40)
+	n.Mul(n, new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(shift)), nil))
+	if neg {
+		n.Neg(n)
+	}
+	return n, nil
+}
+
+// decodeNat reads a Lean Nat into a Go type that holds up to max. A number
+// past max breaks a rule (the model answers invalidInput); one that is not a
+// natural number is malformed.
+func decodeNat(raw jsontext.Value, typ string, max uint64) (uint64, error) {
+	n, err := jsonInteger(raw)
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", typ, err)
+	}
+	if n.Sign() < 0 {
+		return 0, fmt.Errorf("%s: %s is negative", typ, raw)
+	}
+	if !n.IsUint64() || n.Uint64() > max {
+		return 0, &ValidationError{Type: typ, Rule: "fits in Go", Value: string(raw)}
+	}
+	return n.Uint64(), nil
+}
+
+// decodeInt reads a Lean Int into an int64, as decodeNat does.
+func decodeInt(raw jsontext.Value, typ string) (int64, error) {
+	n, err := jsonInteger(raw)
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", typ, err)
+	}
+	if !n.IsInt64() {
+		return 0, &ValidationError{Type: typ, Rule: "fits in Go", Value: string(raw)}
+	}
+	return n.Int64(), nil
 }
 
 // Name is Fixture.Name.
@@ -47,7 +162,7 @@ func (x Name) MarshalJSON() ([]byte, error) { return json.Marshal(x.s) }
 
 func (x *Name) UnmarshalJSON(b []byte) error {
 	var raw string
-	if err := json.Unmarshal(b, &raw); err != nil {
+	if err := decodeNotNull(jsontext.Value(b), "Name", &raw); err != nil {
 		return err
 	}
 	v, err := NewName(raw)
@@ -90,9 +205,32 @@ type WindowWire struct {
 func (x Window) MarshalJSON() ([]byte, error) { return json.Marshal(WindowWire{x.lo, x.hi}) }
 
 func (x *Window) UnmarshalJSON(b []byte) error {
-	var w WindowWire
-	if err := json.Unmarshal(b, &w); err != nil {
+	m, err := decodeObject(b, "Window", "lo", "hi")
+	if err != nil {
 		return err
+	}
+	var w WindowWire
+	{
+		raw, err := decodeKey(m, "Window", "lo")
+		if err != nil {
+			return err
+		}
+		if n, err := decodeNat(raw, "Window.lo", math.MaxUint64); err != nil {
+			return err
+		} else {
+			w.Lo = uint64(n)
+		}
+	}
+	{
+		raw, err := decodeKey(m, "Window", "hi")
+		if err != nil {
+			return err
+		}
+		if n, err := decodeNat(raw, "Window.hi", math.MaxUint64); err != nil {
+			return err
+		} else {
+			w.Hi = uint64(n)
+		}
 	}
 	v, err := NewWindow(w.Lo, w.Hi)
 	if err != nil {
@@ -105,6 +243,15 @@ func (x *Window) UnmarshalJSON(b []byte) error {
 // ItemID points at one Fixture.Item (LeanGoSpec.Ref). Ids are numbered from 0 in creation order.
 type ItemID uint32
 
+func (x *ItemID) UnmarshalJSON(b []byte) error {
+	n, err := decodeNat(jsontext.Value(b), "ItemID", math.MaxUint32)
+	if err != nil {
+		return err
+	}
+	*x = ItemID(n)
+	return nil
+}
+
 // Item is Fixture.Item.
 type Item struct {
 	Name   Name     `json:"name"`
@@ -112,6 +259,76 @@ type Item struct {
 	Total  uint64   `json:"total"`
 	Tags   []string `json:"tags"`
 	Note   *string  `json:"note"`
+}
+
+func (x *Item) UnmarshalJSON(b []byte) error {
+	m, err := decodeObject(b, "Item", "name", "window", "total", "tags", "note")
+	if err != nil {
+		return err
+	}
+	var v Item
+	{
+		raw, err := decodeKey(m, "Item", "name")
+		if err != nil {
+			return err
+		}
+		if err := decodeNotNull(raw, "Item.name", &v.Name); err != nil {
+			return err
+		}
+	}
+	{
+		raw, err := decodeKey(m, "Item", "window")
+		if err != nil {
+			return err
+		}
+		if err := decodeNotNull(raw, "Item.window", &v.Window); err != nil {
+			return err
+		}
+	}
+	{
+		raw, err := decodeKey(m, "Item", "total")
+		if err != nil {
+			return err
+		}
+		if n, err := decodeNat(raw, "Item.total", math.MaxUint64); err != nil {
+			return err
+		} else {
+			v.Total = uint64(n)
+		}
+	}
+	{
+		raw, err := decodeKey(m, "Item", "tags")
+		if err != nil {
+			return err
+		}
+		{
+			var elems2 []jsontext.Value
+			if err := decodeNotNull(raw, "Item.tags", &elems2); err != nil {
+				return err
+			}
+			v.Tags = make([]string, len(elems2))
+			for i2, elem2 := range elems2 {
+				if err := decodeNotNull(elem2, "Item.tags", &v.Tags[i2]); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	{
+		raw, err := decodeKey(m, "Item", "note")
+		if err != nil {
+			return err
+		}
+		if raw.Kind() != 'n' {
+			var p string
+			if err := decodeNotNull(raw, "Item.note", &p); err != nil {
+				return err
+			}
+			v.Note = &p
+		}
+	}
+	*x = v
+	return nil
 }
 
 // Err is Fixture.Err.

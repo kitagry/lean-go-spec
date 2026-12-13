@@ -1,6 +1,7 @@
 name = "lean-go-spec-examples"
 defaultTargets = ["Reservation", "Payment", "Inventory", "Shop", "Store", "ExamplesTest",
-  "reservation-model", "payment-model", "inventory-model", "shop-model", "store-model"]
+  "reservation-model", "payment-model", "inventory-model", "shop-model", "store-model",
+  "shop-caller-model", "store-caller-model"]
 
 [[require]]
 name = "lean-go-spec"
@@ -77,3 +78,13 @@ root = "Store.Main"
 name = "store-hunt"
 srcDir = "store"
 root = "Store.Hunt"
+
+[[lean_exe]]
+name = "shop-caller-model"
+srcDir = "shop"
+root = "Shop.CallerMain"
+
+[[lean_exe]]
+name = "store-caller-model"
+srcDir = "store"
+root = "Store.CallerMain"

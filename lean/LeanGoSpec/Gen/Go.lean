@@ -45,6 +45,190 @@ def header (src : Name) (pkg : String) (imports : List String) : String :=
 
 def goString (s : String) : String := (Json.str s).compress
 
+/-- The decoding helpers of `types_gen.go`. Go's `encoding/json` reads a missing
+key or `null` as the zero value, ignores unknown keys, and fails on a number its
+type cannot hold; the Lean model rejects the first three as malformed and the
+last as a broken rule. These read JSON the way the model does, so the HTTP layer
+(`http_gen.go`) answers what the model answers. -/
+def decodeHelpers : String := "
+// decodeObject reads a JSON object with no key outside keys, as the Lean model
+// reads one. The model then reads the keys in order and stops at the first
+// value that is missing, malformed or breaks a rule, so the callers do the same
+// with decodeKey, field by field.
+func decodeObject(b []byte, typ string, keys ...string) (map[string]jsontext.Value, error) {
+	if jsontext.Value(b).Kind() != '{' {
+		return nil, fmt.Errorf(\"%s: expected an object, got %s\", typ, b)
+	}
+	var m map[string]jsontext.Value
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, fmt.Errorf(\"%s: %w\", typ, err)
+	}
+	for k := range m {
+		if !slices.Contains(keys, k) {
+			return nil, fmt.Errorf(\"%s: unknown key %q\", typ, k)
+		}
+	}
+	return m, nil
+}
+
+// decodeKey is the value of key k, which must be there.
+func decodeKey(m map[string]jsontext.Value, typ, k string) (jsontext.Value, error) {
+	raw, ok := m[k]
+	if !ok {
+		return nil, fmt.Errorf(\"%s: missing key %q\", typ, k)
+	}
+	return raw, nil
+}
+
+// decodeNotNull decodes a value JSON null cannot stand for (only an Option can be null).
+func decodeNotNull(raw jsontext.Value, typ string, v any) error {
+	if raw.Kind() == 'n' {
+		return fmt.Errorf(\"%s: unexpected null\", typ)
+	}
+	if err := json.Unmarshal(raw, v); err != nil {
+		return fmt.Errorf(\"%s: %w\", typ, err)
+	}
+	return nil
+}
+
+// jsonInteger reads a JSON number as Lean reads an integer: its decimal digits
+// must not outnumber its exponent (1e2 and 1.5e1 are integers, 1.0 is not).
+func jsonInteger(raw jsontext.Value) (*big.Int, error) {
+	if raw.Kind() != '0' {
+		return nil, fmt.Errorf(\"expected a number, got %s\", raw)
+	}
+	s := string(raw)
+	neg := strings.HasPrefix(s, \"-\")
+	s = strings.TrimPrefix(s, \"-\")
+	base, expText, hasExp := strings.Cut(strings.ToLower(s), \"e\")
+	exp := 0
+	if hasExp {
+		e, err := strconv.Atoi(strings.TrimPrefix(expText, \"+\"))
+		if err != nil {
+			return nil, fmt.Errorf(\"%s is not an integer\", raw)
+		}
+		exp = e
+	}
+	ip, fp, _ := strings.Cut(base, \".\")
+	shift := exp - len(fp)
+	if shift < 0 {
+		return nil, fmt.Errorf(\"%s is not an integer\", raw)
+	}
+	n, ok := new(big.Int).SetString(ip+fp, 10)
+	if !ok {
+		return nil, fmt.Errorf(\"%s is not an integer\", raw)
+	}
+	// Past any Go integer either way; spares a huge power of ten.
+	shift = min(shift, 40)
+	n.Mul(n, new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(shift)), nil))
+	if neg {
+		n.Neg(n)
+	}
+	return n, nil
+}
+
+// decodeNat reads a Lean Nat into a Go type that holds up to max. A number
+// past max breaks a rule (the model answers invalidInput); one that is not a
+// natural number is malformed.
+func decodeNat(raw jsontext.Value, typ string, max uint64) (uint64, error) {
+	n, err := jsonInteger(raw)
+	if err != nil {
+		return 0, fmt.Errorf(\"%s: %w\", typ, err)
+	}
+	if n.Sign() < 0 {
+		return 0, fmt.Errorf(\"%s: %s is negative\", typ, raw)
+	}
+	if !n.IsUint64() || n.Uint64() > max {
+		return 0, &ValidationError{Type: typ, Rule: \"fits in Go\", Value: string(raw)}
+	}
+	return n.Uint64(), nil
+}
+
+// decodeInt reads a Lean Int into an int64, as decodeNat does.
+func decodeInt(raw jsontext.Value, typ string) (int64, error) {
+	n, err := jsonInteger(raw)
+	if err != nil {
+		return 0, fmt.Errorf(\"%s: %w\", typ, err)
+	}
+	if !n.IsInt64() {
+		return 0, &ValidationError{Type: typ, Rule: \"fits in Go\", Value: string(raw)}
+	}
+	return n.Int64(), nil
+}
+
+"
+
+/-- Whether decoding `ty` (`decodeInto`) names a bound of package `math`. -/
+partial def GoTy.usesBound : GoTy → Bool
+  | .prim "uint32" | .prim "uint64" => true
+  | .ptr t | .slice t => t.usesBound
+  | _ => false
+
+/-- Whether decoding `ty` (`decodeInto`) names `jsontext`: a list does. -/
+partial def GoTy.hasSlice : GoTy → Bool
+  | .slice _ => true
+  | .ptr t => t.hasSlice
+  | _ => false
+
+def maxOf : String → String
+  | "uint32" => "math.MaxUint32"
+  | _ => "math.MaxUint64"
+
+/-- Statements that decode `raw` (a `jsontext.Value` expression) into `target`
+of type `ty`, returning the error from the enclosing function. `what` names the
+value in errors. -/
+partial def decodeInto (target raw what : String) (ty : GoTy) (indent : String) : String :=
+  match ty with
+  | .prim "uint32" | .prim "uint64" =>
+    s!"{indent}if n, err := decodeNat({raw}, {goString what}, {maxOf ty.render}); err != nil \{\n{indent}\treturn err\n{indent}} else \{\n{indent}\t{target} = {ty.render}(n)\n{indent}}\n"
+  | .prim "int64" =>
+    s!"{indent}if n, err := decodeInt({raw}, {goString what}); err != nil \{\n{indent}\treturn err\n{indent}} else \{\n{indent}\t{target} = n\n{indent}}\n"
+  | .ptr t =>
+    s!"{indent}if {raw}.Kind() != 'n' \{\n{indent}\tvar p {t.render}\n" ++ decodeInto "p" raw what t (indent ++ "\t") ++
+      s!"{indent}\t{target} = &p\n{indent}}\n"
+  | .slice t =>
+    -- Element by element, as `Api (List α)` does: json.Unmarshal would read a
+    -- null element as the zero value and a number by Go's rules, not Lean's.
+    -- The locals are numbered by depth, so a list of lists does not shadow them.
+    let d := toString indent.length
+    s!"{indent}\{\n{indent}\tvar elems{d} []jsontext.Value\n" ++
+      s!"{indent}\tif err := decodeNotNull({raw}, {goString what}, &elems{d}); err != nil \{\n{indent}\t\treturn err\n{indent}\t}\n" ++
+      s!"{indent}\t{target} = make({ty.render}, len(elems{d}))\n" ++
+      s!"{indent}\tfor i{d}, elem{d} := range elems{d} \{\n" ++
+      decodeInto s!"{target}[i{d}]" s!"elem{d}" what t (indent ++ "\t\t") ++
+      s!"{indent}\t}\n{indent}}\n"
+  | _ =>
+    s!"{indent}if err := decodeNotNull({raw}, {goString what}, &{target}); err != nil \{\n{indent}\treturn err\n{indent}}\n"
+
+/-- Decode a `uint32` field of an entity, keeping a number past it in `tooBig`
+instead of returning it: the model decodes every field as a `Nat` and checks
+the rules (which bound it below 2^32) only after, so a later malformed field
+must win over it. -/
+def decodeUint32Later (target what : String) (indent : String) : String :=
+  s!"{indent}if n, err := decodeNat(raw, {goString what}, math.MaxUint64); err != nil \{\n{indent}\treturn err\n" ++
+    s!"{indent}} else if n > math.MaxUint32 \{\n{indent}\tif tooBig == nil \{\n" ++
+    s!"{indent}\t\ttooBig = &ValidationError\{Type: {goString what}, Rule: \"fits in Go\", Value: string(raw)}\n" ++
+    s!"{indent}\t}\n{indent}} else \{\n{indent}\t{target} = uint32(n)\n{indent}}\n"
+
+/-- Decode the field `f` of `name` from the object `m` into `target.f`, in a
+block of its own: the key must be there, then its value decodes. With
+`uint32Later`, a `uint32` field too big for it goes to `tooBig`. -/
+def decodeField (target name : String) (f : GoField) (uint32Later := false) : String :=
+  let what := s!"{name}.{f.lean}"
+  let tgt := s!"{target}.{f.go}"
+  s!"\t\{\n\t\traw, err := decodeKey(m, {goString name}, {goString f.lean.toString})\n\t\tif err != nil \{\n\t\t\treturn err\n\t\t}\n" ++
+    (if uint32Later && f.ty == .prim "uint32" then decodeUint32Later tgt what "\t\t"
+     else decodeInto tgt "raw" what f.ty "\t\t") ++ "\t}\n"
+
+/-- `UnmarshalJSON` of a structure (or an operation's request): exactly its keys,
+each decoded as the model decodes it. -/
+def renderStructDecode (name : String) (fields : Array GoField) : String :=
+  let keys := ", ".intercalate (fields.map (goString ·.lean.toString)).toList
+  let keyArgs := if fields.isEmpty then "" else s!", {keys}"
+  let decodes := String.join (fields.map (decodeField "v" name)).toList
+  let m := if fields.isEmpty then "_" else "m"
+  s!"func (x *{name}) UnmarshalJSON(b []byte) error \{\n\t{m}, err := decodeObject(b, {goString name}{keyArgs})\n\tif err != nil \{\n\t\treturn err\n\t}\n\tvar v {name}\n{decodes}\t*x = v\n\treturn nil\n}\n\n"
+
 def renderEntity (lean : Name) (name : String) (doc : Option String) (fields : Array GoField)
     (rules : Array GoRule) : String := Id.run do
   let params := ", ".intercalate (fields.map (fun f => s!"{goParam f.lean} {f.ty.render}")).toList
@@ -67,7 +251,9 @@ def renderEntity (lean : Name) (name : String) (doc : Option String) (fields : A
     let p := goParam f.lean
     out := out ++ s!"func (x {name}) MarshalJSON() ([]byte, error) \{ return json.Marshal(x.{p}) }\n\n"
     -- The local is not named after the field: a field `b`, `v` or `x` would clash.
-    out := out ++ s!"func (x *{name}) UnmarshalJSON(b []byte) error \{\n\tvar raw {f.ty.render}\n\tif err := json.Unmarshal(b, &raw); err != nil \{\n\t\treturn err\n\t}\n\tv, err := New{name}(raw)\n\tif err != nil \{\n\t\treturn err\n\t}\n\t*x = v\n\treturn nil\n}\n\n"
+    out := out ++ s!"func (x *{name}) UnmarshalJSON(b []byte) error \{\n\tvar raw {f.ty.render}\n" ++
+      decodeInto "raw" "jsontext.Value(b)" name f.ty "\t" ++
+      s!"\tv, err := New{name}(raw)\n\tif err != nil \{\n\t\treturn err\n\t}\n\t*x = v\n\treturn nil\n}\n\n"
   else
     let wire := "struct {\n" ++ String.join (fields.map fun f =>
       s!"\t{f.go} {f.ty.render} `json:\"{f.lean}\"`\n").toList ++ "}"
@@ -75,7 +261,13 @@ def renderEntity (lean : Name) (name : String) (doc : Option String) (fields : A
     let fromWire := ", ".intercalate (fields.map fun f => s!"w.{f.go}").toList
     out := out ++ s!"type {name}Wire {wire}\n\n"
     out := out ++ s!"func (x {name}) MarshalJSON() ([]byte, error) \{ return json.Marshal({name}Wire\{{toWire}}) }\n\n"
-    out := out ++ s!"func (x *{name}) UnmarshalJSON(b []byte) error \{\n\tvar w {name}Wire\n\tif err := json.Unmarshal(b, &w); err != nil \{\n\t\treturn err\n\t}\n\tv, err := New{name}({fromWire})\n\tif err != nil \{\n\t\treturn err\n\t}\n\t*x = v\n\treturn nil\n}\n\n"
+    let keys := ", ".intercalate (fields.map (goString ·.lean.toString)).toList
+    let decodes := String.join (fields.map (decodeField "w" name (uint32Later := true))).toList
+    let (tooBigVar, tooBigCheck) :=
+      if fields.any (·.ty == .prim "uint32") then
+        ("\tvar tooBig error\n", "\tif tooBig != nil {\n\t\treturn tooBig\n\t}\n")
+      else ("", "")
+    out := out ++ s!"func (x *{name}) UnmarshalJSON(b []byte) error \{\n\tm, err := decodeObject(b, {goString name}, {keys})\n\tif err != nil \{\n\t\treturn err\n\t}\n\tvar w {name}Wire\n{tooBigVar}{decodes}{tooBigCheck}\tv, err := New{name}({fromWire})\n\tif err != nil \{\n\t\treturn err\n\t}\n\t*x = v\n\treturn nil\n}\n\n"
   return out
 
 def renderDecl (errorType : String) : GoDecl → String
@@ -93,14 +285,18 @@ def renderDecl (errorType : String) : GoDecl → String
   | .struct lean name doc fields =>
     let fs := String.join (fields.map fun f => s!"\t{f.go} {f.ty.render} `json:\"{f.lean}\"`\n").toList
     s!"// {name} is {lean}.\n" ++ (if doc.isSome then "//\n" ++ comment doc else "") ++
-      s!"type {name} struct \{\n{fs}}\n\n"
+      s!"type {name} struct \{\n{fs}}\n\n" ++ renderStructDecode name fields
   | .id target name =>
-    s!"// {name} points at one {target} (LeanGoSpec.Ref). Ids are numbered from 0 in creation order.\ntype {name} uint32\n\n"
+    s!"// {name} points at one {target} (LeanGoSpec.Ref). Ids are numbered from 0 in creation order.\ntype {name} uint32\n\n" ++
+      s!"func (x *{name}) UnmarshalJSON(b []byte) error \{\n\tn, err := decodeNat(jsontext.Value(b), {goString name}, math.MaxUint32)\n\tif err != nil \{\n\t\treturn err\n\t}\n\t*x = {name}(n)\n\treturn nil\n}\n\n"
 
 def validationError : String :=
   "// ValidationError reports which rule of an entity an input broke.\n" ++
   "type ValidationError struct {\n\tType string\n\t// Rule is the field and its proposition, as in the Lean source.\n\tRule string\n\tValue any\n}\n\n" ++
-  "func (e *ValidationError) Error() string {\n\treturn fmt.Sprintf(\"%s: %v violates %s\", e.Type, e.Value, e.Rule)\n}\n\n"
+  "func (e *ValidationError) Error() string {\n\treturn fmt.Sprintf(\"%s: %v violates %s\", e.Type, e.Value, e.Rule)\n}\n\n" ++
+  "// RuleViolation marks an input that broke a rule (the spec's invalidInput), so\n" ++
+  "// code that decodes another package's types can tell it from a malformed one.\n" ++
+  "func (e *ValidationError) RuleViolation() {}\n\n"
 
 /-- A callee a caller calls: the alias name, the Go package and its import path. -/
 structure CalleePkg where
@@ -117,15 +313,16 @@ def renderTypes (info : ServiceInfo) (src : Name) (pkg : String) (callees : List
   let strLen := entities.any fun
     | .entity _ _ _ _ rules => rules.any (·.expr.usesStrLen)
     | _ => false
-  let needsJson := decls.any fun d => d matches .entity .. | .enum ..
+  -- Structures, entities, ids and the HTTP layer's requests decode through the
+  -- helpers (`decodeHelpers`), which every package has.
   let imports :=
-    (if needsJson then ["encoding/json/v2", "fmt"] else []) ++
+    ["encoding/json/v2", "encoding/json/jsontext", "fmt", "math/big", "slices", "strconv", "strings"] ++
     (if strLen then ["unicode/utf8"] else [])
   let mut body := ""
   unless info.collected.consts.isEmpty do
     body := body ++ "const (\n" ++
       String.join (info.collected.consts.map fun (n, v) => s!"\t{n} = {v}\n").toList ++ ")\n\n"
-  unless entities.isEmpty do body := body ++ validationError
+  body := body ++ validationError ++ decodeHelpers
   for d in decls do body := body ++ renderDecl info.error d
   -- A callee's package, when a type here has a field of one of its types.
   -- Looking at the field types, not the body, so a doc comment mentioning
@@ -135,7 +332,13 @@ def renderTypes (info : ServiceInfo) (src : Name) (pkg : String) (callees : List
     | _ => #[]
   let calleeImports := callees.filterMap fun c =>
     if fieldTys.any (fun t => (t.splitOn s!"{c.pkg}.").length > 1) then some c.path else none
-  return header src pkg (imports ++ calleeImports) ++ body
+  -- `math` only for a number's bound, which not every package has. Looked up in
+  -- the types, as the callee imports are, not in the body and its doc comments.
+  let needsMath := decls.any fun
+    | .id .. => true
+    | .entity _ _ _ fs _ | .struct _ _ _ fs => fs.any (·.ty.usesBound)
+    | _ => false
+  return header src pkg (imports ++ (if needsMath then ["math"] else []) ++ calleeImports) ++ body
 
 def renderAPI (info : ServiceInfo) (src : Name) (pkg : String) (callees : List CalleePkg := []) :
     String := Id.run do

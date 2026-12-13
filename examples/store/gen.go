@@ -2,4 +2,4 @@
 // payment services, generated from Store.lean.
 package store
 
-//go:generate ../gen.sh Store store store store-model inventory-model payment-model -- --callee inventory=inventory --callee payment=payment
+//go:generate ../gen.sh Store store store store-model store-caller-model inventory-model payment-model -- --callee inventory=inventory --callee payment=payment

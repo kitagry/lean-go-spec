@@ -68,6 +68,17 @@ type Reply struct {
 
 // Call sends one request and reads one reply. A protocol error is returned as an error.
 func (p *Proc) Call(req any) (Reply, error) {
+	r, err := p.CallRaw(req)
+	if err == nil && r.ProtocolError != nil {
+		b, _ := json.Marshal(req)
+		return Reply{}, fmt.Errorf("model %s: protocol error: %s", b, *r.ProtocolError)
+	}
+	return r, err
+}
+
+// CallRaw is Call that returns a protocol error as the reply it is: the HTTP
+// test expects one for a malformed request.
+func (p *Proc) CallRaw(req any) (Reply, error) {
 	b, err := json.Marshal(req)
 	if err != nil {
 		return Reply{}, err
@@ -84,9 +95,6 @@ func (p *Proc) Call(req any) (Reply, error) {
 	var r Reply
 	if err := json.Unmarshal(p.out.Bytes(), &r); err != nil {
 		return Reply{}, fmt.Errorf("decode %s: %w", p.out.Bytes(), err)
-	}
-	if r.ProtocolError != nil {
-		return Reply{}, fmt.Errorf("model %s: protocol error: %s", b, *r.ProtocolError)
 	}
 	return r, nil
 }

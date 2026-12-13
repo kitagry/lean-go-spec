@@ -18,9 +18,12 @@ structure Ref (α : Type) where
   idx : Nat
   deriving DecidableEq, Repr
 
+/-- Go holds an id in a `uint32`; a larger one breaks a rule, as in `Api Nat`. -/
 instance : Api (Ref α) where
   enc r := toJson r.idx
-  dec j := Ref.mk <$> Api.dec j
+  dec j := do
+    let n : Nat ← Api.dec j
+    if n < 2 ^ 32 then return ⟨n⟩ else throw (.invalid s!"{n} does not fit an id (uint32)")
 
 structure Table (α : Type) where
   rows : List α
