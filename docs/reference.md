@@ -281,4 +281,5 @@ The names a rename touches, all of them:
 | Generated Go files (`*_gen.go`, `*_gen_test.go`) | none to edit: `go generate` rewrites them from `Names.lean` |
 | Documents | `README.md`, `docs/tutorial.md`, this file. `docs/notes-ja/` is a record and keeps the old names |
 
-`scripts/ci.sh` checks that the old names appear nowhere else.
+`scripts/ci.sh` checks that the tool's name (`lean-go-spec`) appears nowhere else; the Lean
+library's name (`LeanGoSpec`) is in every spec's imports and is not checked.

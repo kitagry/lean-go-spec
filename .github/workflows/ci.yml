@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        # An explicit bash adds pipefail, so a failed `curl | sh` fails the step.
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: |
+            go/go.sum
+            examples/go.sum
+
+      # The toolchain is large and changes only with lean-toolchain; cache it
+      # apart from the lake builds, which change with every Lean edit.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: elan
+        with:
+          path: ~/.elan
+          key: elan-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain', 'examples/lean-toolchain') }}
+
+      - name: Install elan
+        if: steps.elan.outputs.cache-hit != 'true'
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/v4.5.0/elan-init.sh \
+            | sh -s -- -y --no-modify-path --default-toolchain none
+
+      - run: echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      # The lake builds (Plausible, the library, the examples) take most of
+      # the time. Saved even when a later check fails, so the next run keeps them.
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: lake
+        with:
+          path: |
+            lean/.lake
+            examples/.lake
+          key: lake-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain', 'lean/lake-manifest.json', 'examples/lake-manifest.json', 'lean/lakefile.toml', 'examples/lakefile.toml', 'lean/**/*.lean', 'examples/**/*.lean') }}
+          restore-keys: |
+            lake-${{ runner.os }}-
+
+      - name: Install golangci-lint
+        run: curl -sSfL https://golangci-lint.run/install.sh | sh -s -- -b "$(go env GOPATH)/bin" v2.15.0
+
+      - run: scripts/ci.sh
+
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        if: always() && steps.lake.outputs.cache-hit != 'true'
+        with:
+          path: |
+            lean/.lake
+            examples/.lake
+          key: ${{ steps.lake.outputs.cache-primary-key }}

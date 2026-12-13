@@ -13,5 +13,6 @@ shift 3
 targets=""
 while [ $# -gt 0 ] && [ "$1" != "--" ]; do targets="$targets $1"; shift; done
 [ $# -gt 0 ] && shift
+# shellcheck disable=SC2086 # $targets is a list of lake targets, one word each.
 lake build "$module" lean-go-spec $targets
 lake exe lean-go-spec gen "$module" --out "$out" --go-package "$pkg" "$@"
