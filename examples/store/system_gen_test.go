@@ -21,7 +21,7 @@ import (
 //
 //	func newTestHandler(inventory InventoryClient, payment PaymentClient) Handler
 
-const systemSpecHash = "10515955644018938633"
+const systemSpecHash = "8920973173391571110"
 
 func TestSystem(t *testing.T) {
 	inventoryModel := inventorytest.Start(t)

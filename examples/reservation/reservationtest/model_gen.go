@@ -10,7 +10,7 @@ import (
 	"github.com/kitagry/lean-go-spec/go/lgs"
 )
 
-const specHash = "3769008998587549429"
+const specHash = "16253447515156798370"
 
 // Model is Examples.Reservation.service served by its Lean reference model, as a reservation.Handler.
 // An error that is not the spec's means the model process misbehaved.

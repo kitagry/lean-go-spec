@@ -15,7 +15,7 @@ import (
 //
 //	func newTestHandler() Handler
 
-const specHash = "5725850475100854584"
+const specHash = "14395362987263856626"
 
 func TestSpec(t *testing.T) {
 	m := lgs.StartModel(t, lgs.ModelPath("PAYMENT_MODEL", "../.lake/build/bin", "payment-model"), specHash)

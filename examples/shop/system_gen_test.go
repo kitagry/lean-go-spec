@@ -19,7 +19,7 @@ import (
 //
 //	func newTestHandler(payment PaymentClient) Handler
 
-const systemSpecHash = "13045810672025486773"
+const systemSpecHash = "5014861242158026699"
 
 func TestSystem(t *testing.T) {
 	paymentModel := paymenttest.Start(t)

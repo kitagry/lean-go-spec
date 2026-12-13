@@ -6,3 +6,4 @@ import ExamplesTest.Inventory
 import ExamplesTest.HuntSystem
 import ExamplesTest.ServeSystem
 import ExamplesTest.Store
+import ExamplesTest.Search

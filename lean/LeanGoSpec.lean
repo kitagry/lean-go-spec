@@ -1,5 +1,6 @@
 import LeanGoSpec.Json
 import LeanGoSpec.Core
+import LeanGoSpec.Check
 import LeanGoSpec.Prop
 import LeanGoSpec.Derive
 import LeanGoSpec.Attr

@@ -171,6 +171,10 @@ def gen (a : Args) : IO Unit := do
   let ctx : Core.Context := { fileName := s!"<{toolName}>", fileMap := default }
   let (info, _) ← (collectService svc |>.run').toIO ctx { env }
   for w in info.warnings do IO.eprintln s!"{toolName}: warning: {w}"
+  let (st, _) ← (checkStatus svc |>.run').toIO ctx { env }
+  if st.needsProof && st.proofs.isEmpty then
+    IO.eprintln s!"{toolName}: warning: the check of {svc} is not proved to agree with its spec \
+      (no @[check_iff] theorem; see #check_spec)"
   IO.FS.createDirAll s!"{a.out}/{a.pkg}test"
   let model ← modelExeOf a info.name a.out
   let hash ← specHash env a.module

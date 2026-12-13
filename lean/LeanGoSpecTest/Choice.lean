@@ -31,3 +31,11 @@ info: P1 noHiddenShown breaks after 2 operation(s)
 #hunt holey with gens
 
 end ChoiceTest
+
+namespace ChoiceTest
+
+/-- info: Pick.service: checked by the library (reveal, then the candidates); proved by [Pick.check_iff] -/
+#guard_msgs in
+#check_spec Pick.service
+
+end ChoiceTest

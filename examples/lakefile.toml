@@ -1,5 +1,5 @@
 name = "lean-go-spec-examples"
-defaultTargets = ["Reservation", "Payment", "Inventory", "Shop", "Store", "ExamplesTest",
+defaultTargets = ["Reservation", "Payment", "Inventory", "Shop", "Store", "Search", "ExamplesTest",
   "reservation-model", "payment-model", "inventory-model", "shop-model", "store-model",
   "shop-caller-model", "store-caller-model"]
 
@@ -88,3 +88,7 @@ root = "Shop.CallerMain"
 name = "store-caller-model"
 srcDir = "store"
 root = "Store.CallerMain"
+
+[[lean_lib]]
+name = "Search"
+srcDir = "search"

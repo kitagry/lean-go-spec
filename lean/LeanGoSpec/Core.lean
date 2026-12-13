@@ -16,7 +16,13 @@ open Lean
 
 structure Ref (α : Type) where
   idx : Nat
-  deriving DecidableEq, Repr
+  deriving Repr
+
+/-- Ids compare by position, whatever the row type (the derived instance would
+ask for `DecidableEq α`, which a row type rarely has). -/
+instance : DecidableEq (Ref α) := fun a b =>
+  if h : a.idx = b.idx then isTrue (by cases a; cases b; simp_all)
+  else isFalse (fun e => h (congrArg Ref.idx e))
 
 /-- Go holds an id in a `uint32`; a larger one breaks a rule, as in `Api Nat`. -/
 instance : Api (Ref α) where
@@ -122,10 +128,18 @@ structure Service where
   the answer). -/
   candidates : State → (op : Op) → List (Choice op) := fun _ _ => []
   /-- The choice an answer shows, when the answer carries it (a timestamp, a
-  token, the card shown): the check reads it instead of searching `candidates`. -/
+  token, the card shown): the check reads it before searching `candidates`. -/
   reveal : (op : Op) → Resp op → Option (Choice op) := fun _ _ => none
   choiceApi : (op : Op) → Api (Choice op) := by
     intro op; first | exact inferInstance | (cases op <;> exact inferInstance)
+  /-- When two answers count as the same: equal JSON by default. A spec that
+  proves its check (`check_iff`) may set it to equality of values. -/
+  answerEq : (op : Op) → Resp op → Resp op → Bool :=
+    fun op a b => (respApi op).enc a == (respApi op).enc b
+  errorEq : Error → Error → Bool := fun a b => Api.enc a == Api.enc b
+  /-- A check written by hand, for a choice that can be neither listed nor read
+  from the answer (a ranking function, say). `none`: the library's check. -/
+  checkWith : Option (State → (op : Op) → Except Error (Resp op) → Option State) := none
 
 namespace Service
 
@@ -137,17 +151,24 @@ def stepChoice (svc : Service) (s : svc.State) (op : svc.Op) (c : svc.Choice op)
   | some f => f s op c
   | none => some (svc.step s op)
 
-/-- Whether the answer `out` is one the spec allows for `op` in `s`, and the
-state after it: some choice leads to that answer. Answers are compared in their
-JSON form, as the wire carries them. -/
+/-- The state after the spec's outcome `o` of `op` in `s`, if `o` gives the
+answer `out` (an error leaves the state as it was); `none` if it does not. -/
+def outcomeState (svc : Service) (s : svc.State) (op : svc.Op)
+    (o : Except svc.Error (svc.State × svc.Resp op)) (out : Except svc.Error (svc.Resp op)) :
+    Option svc.State :=
+  match o, out with
+  | .ok (t, r), .ok r' => if svc.answerEq op r r' then some t else none
+  | .error e, .error e' => if svc.errorEq e e' then some s else none
+  | _, _ => none
+
+/-- The spec of an answer: `out` is an answer the spec allows for `op` in `s`,
+leading to `s'`. Some allowed choice gives it (for a service with choices), or
+the step does (without). -/
 def Allowed (svc : Service) (s : svc.State) (op : svc.Op) (out : Except svc.Error (svc.Resp op))
     (s' : svc.State) : Prop :=
-  let _ := svc.errorApi
-  let _ := svc.respApi op
-  ∃ c, match svc.stepChoice s op c, out with
-    | some (.ok (t, r)), .ok r' => Api.enc r = Api.enc r' ∧ t = s'
-    | some (.error e), .error e' => Api.enc e = Api.enc e' ∧ s = s'
-    | _, _ => False
+  match svc.stepWith with
+  | none => svc.outcomeState s op (svc.step s op) out = some s'
+  | some f => ∃ c o, f s op c = some o ∧ svc.outcomeState s op o out = some s'
 
 end Service
 
