@@ -279,7 +279,7 @@ The names a rename touches, all of them:
 | The Lean library | the `LeanGoSpec` directory and module names, `import LeanGoSpec...` in specs |
 | The codegen command | `examples/gen.sh`, `go/internal/fixture/gen.go`, the doc comment of `lean/LeanGoSpecGen.lean` |
 | Generated Go files (`*_gen.go`, `*_gen_test.go`) | none to edit: `go generate` rewrites them from `Names.lean` |
-| Documents | `README.md`, `docs/tutorial.md`, this file. `docs/notes-ja/` is a record and keeps the old names |
+| Documents | `README.md`, `CONTRIBUTING.md`, `docs/tutorial.md`, this file. `docs/notes-ja/` is a record and keeps the old names |
 
 `scripts/ci.sh` checks that the tool's name (`lean-go-spec`) appears nowhere else; the Lean
 library's name (`LeanGoSpec`) is in every spec's imports and is not checked.
