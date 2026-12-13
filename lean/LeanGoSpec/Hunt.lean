@@ -217,19 +217,103 @@ def fmtJson : Json → String
     " ".intercalate (tag :: args) |>.trimAscii.toString
   | j => j.compress
 
-def report (svc : Service) (sc : Scenario svc) (v : Violation) : String :=
+/-- A counterexample: the broken invariant, the config, and a line per operation. -/
+def reportLines (svc : Service) (config : svc.Config) (v : Violation) (ops : List String) : String :=
   let _ := svc.configApi
-  let _ := svc.opApi
-  let ops := sc.ops.map fun op => fmtJson (Api.enc op)
-  s!"{v.inv} breaks after {v.after} operation(s)\n  config: {(Api.enc sc.config).compress}\n" ++
+  s!"{v.inv} breaks after {v.after} operation(s)\n  config: {(Api.enc config).compress}\n" ++
     String.join (ops.map (s!"  {·}\n"))
 
-def huntText (svc : Service) (g : svc.Gens) (cases : Nat) : Except String String :=
+def report (svc : Service) (sc : Scenario svc) (v : Violation) : String :=
+  let _ := svc.opApi
+  reportLines svc sc.config v (sc.ops.map fun op => fmtJson (Api.enc op))
+
+/-! ## Choices
+
+A service with choices (`Service.stepWith`) is hunted as `chooser`: each
+operation comes with a pick `k` among the candidate choices of the state it runs
+in, so the hunt tries the implementations' freedom too (which card to show,
+which timestamp), not one fixed choice. -/
+
+/-- `svc` with each operation paired with a pick among its candidate choices
+(`k` modulo their number). A pick the spec does not allow does nothing; an
+operation with no candidates takes the spec's own answer (`step`). -/
+def _root_.LeanGoSpec.Service.chooser (svc : Service) : Service :=
+  let _ := svc.configApi
+  let _ := svc.opApi
+  { name := svc.name
+    Config := svc.Config
+    State := svc.State
+    init := svc.init
+    Op := svc.Op × Nat
+    Resp := fun _ => Unit
+    Error := Unit
+    step := fun s (op, k) =>
+      let cs := svc.candidates s op
+      match cs[k % cs.length]? with
+      | some c =>
+        match svc.stepChoice s op c with
+        | some (.ok (s', _)) => .ok (s', ())
+        | _ => .error ()
+      -- No candidates: the spec's own answer, so a service that does not list
+      -- them is still hunted (with one choice) rather than never moving.
+      | none =>
+        match svc.step s op with
+        | .ok (s', _) => .ok (s', ())
+        | .error _ => .error ()
+    invariants := svc.invariants
+    tables := svc.tables
+    opApi := ⟨fun (op, k) => (Api.enc op).mergeObj (Json.mkObj [("$pick", toJson k)]),
+      fun _ => .error (.shape "picks are not decoded")⟩
+    respApi := fun _ => inferInstance
+    choiceApi := fun _ => inferInstanceAs (Api Unit) }
+
+/-- The generators of `svc.chooser`: `svc`'s, and a pick among the candidates.
+`g.ops` is kept (a `System` draws its operations knowing the state), each
+operation it draws then given a pick. -/
+def withChoices {svc : Service} (g : svc.Gens) : svc.chooser.Gens :=
+  -- Taken modulo the number of candidates, so any of up to 256 can be picked.
+  let pick := fun op => return (op, ← genNatUpTo 255)
+  { config := g.config
+    op := ⟨fun rows => do pick (← g.op.genWith rows), fun f (op, k) => (g.op.mapRefs f op, k)⟩
+    ops := fun rows c => do (← g.ops rows c).mapM pick
+    mapCalls := fun f (op, k) => (g.mapCalls f op, k)
+    callRange := g.callRange }
+
+/-- A counterexample of `svc.chooser`, each operation shown with the choice its
+pick made in the state it ran in. A pick the spec does not allow (the operation
+did nothing) is marked so. -/
+def reportChosen (svc : Service) (sc : Scenario svc.chooser) (v : Violation) : String := Id.run do
+  let _ := svc.opApi
+  let mut s := svc.init sc.config
+  let mut lines := #[]
+  for (op, k) in sc.ops do
+    let cs := svc.candidates s op
+    let (shown, s') := match cs[k % cs.length]? with
+      | some c =>
+        let enc := (@Api.enc _ (svc.choiceApi op) c).compress
+        match svc.stepChoice s op c with
+        | some (.ok (s', _)) => (s!"[choice {enc}]", s')
+        | some (.error _) => (s!"[choice {enc}]", s)
+        | none => (s!"[choice {enc}, not allowed]", s)
+      | none => ("[no candidates: the spec's own answer]", match svc.step s op with
+          | .ok (s', _) => s'
+          | .error _ => s)
+    lines := lines.push s!"{fmtJson (Api.enc op)} {shown}"
+    s := s'
+  return reportLines svc sc.config v lines.toList
+
+def huntTextOf (svc : Service) (g : svc.Gens) (cases : Nat)
+    (describe : Scenario svc → Violation → String) : Except String String :=
   match huntSeedN svc g svc.invariants cases 1 with
-  | (some (sc, v), _) => .ok (report svc sc v)
+  | (some (sc, v), _) => .ok (describe sc v)
   | (none, 0) => .error s!"no scenario could be drawn in {cases} tries: the config's \
       generator never satisfied its rules"
   | (none, n) => .ok s!"no invariant broke in {n} scenarios"
+
+/-- What `#hunt` prints: a service with choices is hunted with its choices. -/
+def huntText (svc : Service) (g : svc.Gens) (cases : Nat) : Except String String :=
+  if svc.stepWith.isSome then huntTextOf svc.chooser (withChoices g) cases (reportChosen svc)
+  else huntTextOf svc g cases (report svc)
 
 /-! ## Deriving the generators -/
 

@@ -5,3 +5,4 @@ import LeanGoSpecTest.SpecTest
 import LeanGoSpecTest.Serve
 import LeanGoSpecTest.Hunt
 import LeanGoSpecTest.System
+import LeanGoSpecTest.Choice

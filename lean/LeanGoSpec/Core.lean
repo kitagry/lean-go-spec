@@ -107,5 +107,48 @@ structure Service where
   [opApi : Api Op]
   [errorApi : Api Error]
   respApi : (op : Op) → Api (Resp op) := by intro op; cases op <;> exact inferInstance
+  /-- What an implementation may decide freely in each operation: which of the
+  due cards to show, a timestamp it computes, a random text. The spec allows any
+  choice `stepWith` accepts, so an answer that is not unique needs no expected
+  value. `Unit` (nothing to choose) by default. -/
+  Choice : Op → Type := fun _ => Unit
+  /-- The step given a choice; `none` (the default) for a service without choices,
+  whose `step` says everything. `f s op c = none` when `c` is not a choice the spec
+  allows for `op` in `s`. A service with choices still gives `step`: its answer
+  with a choice of its own, for the places that need one answer. -/
+  stepWith : Option (State → (op : Op) → Choice op → Option (Except Error (State × Resp op))) := none
+  /-- The choices to try for `op` in a state: the hole hunt picks one of them,
+  and the check of an answer searches them (unless `reveal` reads the choice from
+  the answer). -/
+  candidates : State → (op : Op) → List (Choice op) := fun _ _ => []
+  /-- The choice an answer shows, when the answer carries it (a timestamp, a
+  token, the card shown): the check reads it instead of searching `candidates`. -/
+  reveal : (op : Op) → Resp op → Option (Choice op) := fun _ _ => none
+  choiceApi : (op : Op) → Api (Choice op) := by
+    intro op; first | exact inferInstance | (cases op <;> exact inferInstance)
+
+namespace Service
+
+/-- The step with choice `c`: `stepWith`, or `step` for a service without choices.
+`none` when the spec does not allow `c`. -/
+def stepChoice (svc : Service) (s : svc.State) (op : svc.Op) (c : svc.Choice op) :
+    Option (Except svc.Error (svc.State × svc.Resp op)) :=
+  match svc.stepWith with
+  | some f => f s op c
+  | none => some (svc.step s op)
+
+/-- Whether the answer `out` is one the spec allows for `op` in `s`, and the
+state after it: some choice leads to that answer. Answers are compared in their
+JSON form, as the wire carries them. -/
+def Allowed (svc : Service) (s : svc.State) (op : svc.Op) (out : Except svc.Error (svc.Resp op))
+    (s' : svc.State) : Prop :=
+  let _ := svc.errorApi
+  let _ := svc.respApi op
+  ∃ c, match svc.stepChoice s op c, out with
+    | some (.ok (t, r)), .ok r' => Api.enc r = Api.enc r' ∧ t = s'
+    | some (.error e), .error e' => Api.enc e = Api.enc e' ∧ s = s'
+    | _, _ => False
+
+end Service
 
 end LeanGoSpec
