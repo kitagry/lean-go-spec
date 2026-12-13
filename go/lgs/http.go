@@ -22,12 +22,22 @@ import (
 // (past uint32 or uint64, negative, a fraction, an exponent), or a value of
 // another JSON type. The root stays an object. v itself is not changed.
 func Mutate(t *rapid.T, v any) any {
+	return mutate(t, v, true)
+}
+
+// MutateKnownKeys is Mutate without unknown keys, for a server that ignores
+// keys it does not know.
+func MutateKnownKeys(t *rapid.T, v any) any {
+	return mutate(t, v, false)
+}
+
+func mutate(t *rapid.T, v any, unknown bool) any {
 	if !rapid.Bool().Draw(t, "mutate") {
 		return v
 	}
 	paths := nodes(v, nil)
 	at := paths[rapid.IntRange(0, len(paths)-1).Draw(t, "mutate.at")]
-	return replaceAt(v, at, func(node any) any { return mutateNode(t, node, len(at) == 0) })
+	return replaceAt(v, at, func(node any) any { return mutateNode(t, node, len(at) == 0, unknown) })
 }
 
 // A node of a raw value: the keys and indexes that lead to it.
@@ -72,12 +82,18 @@ func replaceAt(v any, at path, f func(any) any) any {
 // fraction, an integer with an exponent, and a fraction that only looks whole.
 var numbers = []string{"4294967296", "18446744073709551616", "-1", "1.5", "1e2", "1.0"}
 
-func mutateNode(t *rapid.T, node any, root bool) any {
+func mutateNode(t *rapid.T, node any, root, unknown bool) any {
 	if m, ok := node.(map[string]any); ok {
 		keys := slices.Sorted(maps.Keys(m))
-		kinds := []string{"unknown"}
+		var kinds []string
+		if unknown {
+			kinds = append(kinds, "unknown")
+		}
 		if len(keys) > 0 {
 			kinds = append(kinds, "drop", "null")
+		}
+		if len(kinds) == 0 {
+			return m
 		}
 		c := maps.Clone(m)
 		switch rapid.SampledFrom(kinds).Draw(t, "mutate.object") {

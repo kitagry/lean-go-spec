@@ -147,17 +147,39 @@ def renderArgs (info : ServiceInfo) (op : GoOp) (withRaw := true) :
     kvs := kvs.push s!"{goString a.lean.toString}, {v}Raw"
   return (out, oks, kvs)
 
+/-- The test drives a Handler (`TestSpec`), or a server through its routes
+(`TestServer`, with the generated HTTP client `newHTTPClient`; `url` is the
+expression of the server's base URL). -/
+inductive SpecTarget where
+  | handler
+  | server (url : String)
+
 def renderSpecTest (info : ServiceInfo) (src : Name) (pkg : String) (model : ModelExe)
-    (hash : String) : Except String String := do
+    (hash : String) (target : SpecTarget := .handler) : Except String String := do
   let mut out := ""
   let configParam := match info.config with
     | some ty => s!"config {ty.render}"
     | none => ""
-  out := out ++ "// TestSpec drives the Handler and the Lean reference model with the same\n" ++
-    "// operations and compares every answer. The package must define, in a\n" ++
-    s!"// non-generated _test.go file:\n//\n//\tfunc newTestHandler({configParam}) Handler\n\n"
-  out := out ++ s!"const specHash = {goString hash}\n\n"
-  out := out ++ "func TestSpec(t *testing.T) {\n" ++
+  let configArg := if info.config.isSome then "config" else ""
+  let sep := if info.config.isSome then ", " else ""
+  let (testName, newHandler, doc) := match target with
+    | .handler =>
+      ("TestSpec", s!"newTestHandler({configArg})",
+        "// TestSpec drives the Handler and the Lean reference model with the same\n" ++
+        "// operations and compares every answer. The package must define, in a\n" ++
+        s!"// non-generated _test.go file:\n//\n//\tfunc newTestHandler({configParam}) Handler\n\n" ++
+        s!"const specHash = {goString hash}\n\n")
+    | .server url =>
+      ("TestServer", s!"newHTTPClient({url})",
+        "// TestServer drives a server through its HTTP routes, with the generated\n" ++
+        "// client, and the Lean reference model with the same operations. The package\n" ++
+        "// must define, in a non-generated _test.go file, a function that starts a\n" ++
+        "// fresh server for each case and returns its base URL:\n//\n" ++
+        s!"//\tfunc newTestServer(t *rapid.T{sep}{configParam}) string\n//\n" ++
+        "// With -base-url, the tests drive the server there instead, and reset it\n" ++
+        "// before each case through the routes' reset path.\n")
+  out := out ++ doc
+  out := out ++ s!"func {testName}(t *testing.T) \{\n" ++
     s!"\tm := lgs.StartModel(t, lgs.ModelPath({goString model.env}, {goString model.bin}, {goString model.exe}), specHash)\n" ++
     "\tctx := t.Context()\n\trapid.Check(t, func(t *rapid.T) {\n"
   let refTables := renderRefTables info
@@ -167,8 +189,8 @@ def renderSpecTest (info : ServiceInfo) (src : Name) (pkg : String) (model : Mod
   | some ty =>
     out := out ++ s!"\t\tconfig, configRaw, ok := {← drawExpr info ty "\"config\""}\n" ++
       "\t\tif !ok {\n\t\t\tt.Skip(\"the config breaks its rules\")\n\t\t}\n" ++
-      "\t\trefs.SeenCounts(m.Reset(t, configRaw))\n\t\th := newTestHandler(config)\n"
-  | none => out := out ++ "\t\trefs.SeenCounts(m.Reset(t, nil))\n\t\th := newTestHandler()\n"
+      s!"\t\trefs.SeenCounts(m.Reset(t, configRaw))\n\t\th := {newHandler}\n"
+  | none => out := out ++ s!"\t\trefs.SeenCounts(m.Reset(t, nil))\n\t\th := {newHandler}\n"
   out := out ++ "\t\tt.Repeat(map[string]func(*rapid.T){\n"
   for op in info.ops do
     out := out ++ s!"\t\t\t{goString op.ctor.getString!}: func(t *rapid.T) \{\n"
@@ -193,12 +215,17 @@ def renderSpecTest (info : ServiceInfo) (src : Name) (pkg : String) (model : Mod
         out := out ++ "\t\t\t\tif err == nil {\n\t\t\t\t\trefs.SeenIn(got)\n\t\t\t\t}\n"
     out := out ++ "\t\t\t},\n"
   out := out ++ "\t\t})\n\t})\n}\n\n"
-  let argTys := info.ops.foldl (init := info.config.toArray) fun acc op => acc ++ op.args.map (·.ty)
-  for n in drawersFor info argTys #[] do
-    if let some d := findDecl info n then out := out ++ (← renderDraw info d)
-  out := out ++ refTables
-  let imports := ["testing"] ++ (if hasIds then ["reflect"] else []) ++
-    [lgsPath, "pgregory.net/rapid"]
-  return header src pkg imports ++ out
+  match target with
+  | .handler =>
+    -- The drawers and refTables, once per package (the server test uses them too).
+    let argTys := info.ops.foldl (init := info.config.toArray) fun acc op => acc ++ op.args.map (·.ty)
+    for n in drawersFor info argTys #[] do
+      if let some d := findDecl info n then out := out ++ (← renderDraw info d)
+    out := out ++ refTables
+    let imports := ["testing"] ++ (if hasIds then ["reflect"] else []) ++
+      [lgsPath, "pgregory.net/rapid"]
+    return header src pkg imports ++ out
+  | .server _ =>
+    return header src pkg ["net/http", "testing", lgsPath, "pgregory.net/rapid"] ++ out
 
 end LeanGoSpec.Gen

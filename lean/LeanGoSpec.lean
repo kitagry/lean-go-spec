@@ -1,6 +1,7 @@
 import LeanGoSpec.Json
 import LeanGoSpec.Core
 import LeanGoSpec.Check
+import LeanGoSpec.Routes
 import LeanGoSpec.Prop
 import LeanGoSpec.Derive
 import LeanGoSpec.Attr

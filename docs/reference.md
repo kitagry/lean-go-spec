@@ -12,6 +12,7 @@ code. The [tutorial](tutorial.md) walks through a first service.
 - [The codegen](#the-codegen)
 - [Systems](#systems)
 - [HTTP](#http)
+- [An existing HTTP API](#an-existing-http-api)
 - [Limitations](#limitations)
 - [Renaming](#renaming)
 
@@ -181,6 +182,8 @@ directory of its generated Go package, whose last element is the package name).
 | `<pkg>test/model_gen.go` | The model as a `Handler`: a callee for a caller's tests |
 | `<pkg>test/faults_gen.go` | `Faulty(h, net)`: a `Handler` that sends every call through faults |
 | `system_gen_test.go` (caller) | `TestSystem`: the caller against the callees' models with faults; the system's invariants after every operation |
+| `http_client_gen_test.go` (with `@[api_routes]`) | `newHTTPClient(baseURL) Handler`: the service through a server's own routes |
+| `server_gen_test.go` (with `@[api_routes]`) | `TestServer` and `TestServerRequests`: a running server and the model; see [An existing HTTP API](#an-existing-http-api) |
 
 You write the implementation and one function in a `_test.go` file:
 
@@ -255,6 +258,51 @@ JSON object keyed by their Lean names, decoded as in [JSON](#json).
 | `{"protocolError":"..."}`: a malformed request | 400 (413 for a body over 1 MiB) |
 | `{"internalError":"..."}`: the Handler failed outside the spec | 500 |
 
+## An existing HTTP API
+
+A service that already has an HTTP API declares its routes next to the spec,
+and the tests drive the real server through them:
+
+```lean
+@[api_routes]
+def routes : Routes where
+  service := service
+  routes := [
+    { op := "create", path := "/reservations", ok := 201 },
+    { op := "confirm", path := "/reservations/{id}/confirm" },
+    { op := "get", method := .get, path := "/reservations/{id}" } ]
+  errors := [("invalidInput", 400), ("notFound", 404), ("soldOut", 409)]
+  idBase := 1                          -- the server's ids count from 1
+  renames := [("id", "reservation_id")] -- JSON keys named otherwise on the wire
+  lenient := true                      -- the server ignores unknown keys
+  reset := some "/reset"               -- for -base-url
+```
+
+`{arg}` in a path is that argument; the others are the JSON body (a `GET` or a
+`DELETE` takes none). A success answers `ok` (200 by default) with the answer as
+its body; each error of the spec has its own status. You write, in a `_test.go`
+file, a function that starts a fresh server for each case:
+
+```go
+func newTestServer(t *rapid.T, config Capacity) string // its base URL
+```
+
+`TestServer` runs `TestSpec`'s operations through the server's routes.
+`TestServerRequests` sends requests, some broken on purpose (as `TestHTTP`
+breaks them, without unknown keys for a `lenient` server), and checks the
+server answers the `invalidInput` status exactly when the model rejects the
+request. Path arguments are not broken.
+
+`go test -run 'TestServer' -args -base-url=http://host:port` drives a server
+that is already running, in any language, instead of `newTestServer`'s. Before
+each case it `POST`s the config (in the spec's JSON form) to the `reset` path,
+which must put the server back to the start.
+
+Other languages can use the reference model alone: start it, `$reset` it and
+send each operation and the server's answer as `$observe` (see
+[The reference model](#the-reference-model)); the reply says whether the spec
+allows the answer and which invariants the next state breaks.
+
 ## Limitations
 
 - Lean v4.36.0 only; Go 1.27.
@@ -266,6 +314,11 @@ JSON object keyed by their Lean names, decoded as in [JSON](#json).
   operations.
 - A rule comparing fields of different widths may not compile in Go.
 - A JSON object with a key twice: Lean keeps the last one, Go rejects it.
+- Routes are for a single service, not a caller. An id inside a struct of a
+  request body is left out of `TestServerRequests` when `idBase` is not 0
+  (`TestServer` covers it). An answer with an id inside an entity cannot be
+  counted back from `idBase` (an entity's fields are unexported), so
+  `TestServer` fails on it when `idBase` is not 0.
 - `callerEach` reads every row of the table in Lean and the rows it has seen in
   Go; a caller whose config makes rows reads more in Lean.
 

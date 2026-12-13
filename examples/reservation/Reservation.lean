@@ -137,4 +137,22 @@ def service : Service where
     inv "I3 refundAtMostOnce" refundAtMostOnce,
     inv "I4 cancelledNeverPaid" cancelledNeverPaid ]
 
+/-- The same API as a REST service with its own routes, ids counted from 1 and
+the id named `reservation_id`: what an existing service might look like. The
+generated tests drive such a server (`server.go`) through these routes. -/
+@[api_routes]
+def routes : Routes where
+  service := service
+  routes := [
+    { op := "create", path := "/reservations", ok := 201 },
+    { op := "confirm", path := "/reservations/{id}/confirm" },
+    { op := "cancel", path := "/reservations/{id}/cancel" },
+    { op := "refund", path := "/reservations/{id}/refund" },
+    { op := "get", method := .get, path := "/reservations/{id}" } ]
+  errors := [("invalidInput", 400), ("notFound", 404), ("soldOut", 409), ("invalidTransition", 422)]
+  idBase := 1
+  renames := [("id", "reservation_id")]
+  lenient := true
+  reset := some "/reset"
+
 end Examples.Reservation

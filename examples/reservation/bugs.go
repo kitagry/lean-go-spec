@@ -38,3 +38,12 @@ func refundedStatus() Status {
 	}
 	return StatusRefunded
 }
+
+// soldOutStatus: bug "soldOutAs422" answers a sold-out confirm with
+// 422 (as an invalid transition) instead of 409, in the REST server only.
+func soldOutStatus() int {
+	if injectedBug == "soldOutAs422" {
+		return 422
+	}
+	return 409
+}
