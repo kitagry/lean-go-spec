@@ -153,8 +153,8 @@ A Go implementation with a bug (a confirm that fills the capacity exactly is
 refused), caught by the generated test against the reference model:
 
 ```
---- FAIL: TestSpec (0.02s)
-    spec_gen_test.go:24: [rapid] failed after 0 tests: map[$tag:confirm id:0]: model answered null, handler answered "soldOut"
+--- FAIL: TestSpec (0.30s)
+    spec_gen_test.go:24: [rapid] failed after 2 tests: map[$tag:confirm id:0]: model answered null, handler answered "soldOut"
     ...
     model.go:141: [rapid] draw config.val: 0x1
     spec_gen_test.go:32: [rapid] draw action: "create"
@@ -168,8 +168,9 @@ The failing case is shrunk: a capacity of 1, one reservation of 1 seat, confirm 
 
 This runs the bundled examples: the double charge from [The problem](#the-problem),
 found in the spec and in a Go implementation. You need git, curl and
-[Go](https://go.dev/dl/) 1.27. The first `lake build` downloads Lean and builds
-the library, which takes a few minutes.
+[Go](https://go.dev/dl/) 1.27. The first `lake build` downloads Lean and
+[Plausible](https://github.com/leanprover-community/plausible) and builds the
+library and the examples (under a minute on a fast connection, more on a slow one).
 
 **1. Install elan**, Lean's version manager (it installs the Lean version a
 project asks for):
@@ -238,8 +239,8 @@ RESERVATION_BUG=newKeyPerRetry go test ./shop/ -run TestSystem -rapid.seed=1
 ```
 
 ```
---- FAIL: TestSystem (0.04s)
-    system_gen_test.go:28: [rapid] failed after 0 tests: invariants broken: [J1 atMostOneCharge]
+--- FAIL: TestSystem (0.22s)
+    system_gen_test.go:28: [rapid] failed after 3 tests: invariants broken: [J1 atMostOneCharge]
         observed: {"reservations":[{"id":0,"amount":1,"status":"confirmed"}],"ledger":[{"key":{"res":0,"attempt":0},"amount":1,"status":"charged"},{"key":{"res":0,"attempt":1},"amount":1,"status":"charged"}]}
         ...
     system_gen_test.go:51: [rapid] draw action: "create"
@@ -254,7 +255,9 @@ FAIL
 
 The first charge went through but its reply was lost (`lostAfterApply`); the
 retry used a new key (`attempt: 1`) and charged again. `-rapid.seed=1` makes
-the run repeatable; without it rapid picks a seed and finds the bug too.
+the run repeatable; without it rapid picks a seed and finds the bug too. rapid
+saves the failing case under `shop/testdata/rapid/` and replays it first next
+time, so a second run says `failed after 0 tests`.
 
 To build a service of your own from an empty directory, follow the
 [tutorial](docs/tutorial.md).
