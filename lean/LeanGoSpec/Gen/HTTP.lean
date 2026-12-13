@@ -6,7 +6,7 @@ Rendering the HTTP layer of a service (`http_gen.go`) and its test
 
 `NewHTTPHandler(h)` serves the Handler as `POST /<operation>` with the arguments
 as a JSON object, keyed by their Lean names. It answers what the reference
-model's CLI answers, with an HTTP status (docs/oss-plan.md, Q1):
+model's CLI answers, with an HTTP status (docs/reference.md, "HTTP"):
 - `{"ok":<Resp>}`, 200,
 - `{"error":"invalidInput"}`, 400, for an argument that breaks an entity's rule,
 - `{"error":"<other>"}`, 422, for any other error of the spec,
@@ -162,7 +162,7 @@ def renderHTTPTest (info : ServiceInfo) (src : Name) (pkg : String) (model : Mod
   | none => out := out ++ "\t\trefs.SeenCounts(m.Reset(t, nil))\n\t\tsrv := NewHTTPHandler(newTestHandler())\n"
   out := out ++ (← renderHTTPCases info (values := true) (seen := hasIds))
   -- The drawers and refTables are the spec test's (spec_gen_test.go, same package).
-  return header src pkg ["testing", "github.com/kitagry/lean-go-spec/go/lgs", "pgregory.net/rapid"] ++ out
+  return header src pkg ["testing", lgsPath, "pgregory.net/rapid"] ++ out
 
 /-- `TestHTTP` of a caller: the reference model of the caller alone (its `send`
 without the calls) cannot predict what a Handler that really calls answers, so
@@ -202,6 +202,6 @@ def renderCallerHTTPTest (info : ServiceInfo) (src : Name) (pkg : String) (calle
   -- A callee's package, when the test names one of its types.
   let typeImports := callees.filterMap fun c => if usesPkg out c.pkg.pkg then some c.pkg.path else none
   return header src pkg (["testing"] ++ calleeImports ++ typeImports ++
-    ["github.com/kitagry/lean-go-spec/go/lgs", "pgregory.net/rapid"]) ++ out
+    [lgsPath, "pgregory.net/rapid"]) ++ out
 
 end LeanGoSpec.Gen

@@ -1,7 +1,7 @@
 import LeanGoSpec.Core
 
 /-!
-Composing a service with the services it calls (docs/dsl.md rules 6-9).
+Composing a service with the services it calls (docs/reference.md, rules 6-9).
 
 A calling service is declared once, as a `CallingService`: besides what a
 `Service` has, it says which services it calls (`callees`, by their API), what

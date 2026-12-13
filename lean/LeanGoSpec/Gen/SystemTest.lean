@@ -28,12 +28,12 @@ partial def readList (e : Expr) : MetaM (List Expr) := do
   match e.getAppFnArgs with
   | (``List.cons, #[_, x, xs]) => return x :: (← readList xs)
   | (``List.nil, _) => return []
-  | _ => throwError "lean-go-spec: not a list literal: {e}"
+  | _ => throwError "not a list literal: {e}"
 
 def readSources (e : Expr) : MetaM (List ObsSource) := do
   (← readList e).mapM fun p => do
     let p ← whnfD p
-    let (``Prod.mk, #[_, _, f, src]) := p.getAppFnArgs | throwError "lean-go-spec: not a pair: {p}"
+    let (``Prod.mk, #[_, _, f, src]) := p.getAppFnArgs | throwError "not a pair: {p}"
     let src ← whnfD src
     let field ← stringLit f
     match src.getAppFnArgs with
@@ -42,7 +42,7 @@ def readSources (e : Expr) : MetaM (List ObsSource) := do
       return { field, kind := "callerEach", op := ← stringLit op, arg := ← stringLit arg }
     | (``Source.callee, #[c, op]) =>
       return { field, kind := "callee", op := ← stringLit op, arg := ← stringLit c }
-    | _ => throwError "lean-go-spec: not a Source: {src}"
+    | _ => throwError "not a Source: {src}"
 
 /-- The services of a `Callees` list, in order. -/
 partial def readCallees (e : Expr) : MetaM (List Expr) := do
@@ -50,7 +50,7 @@ partial def readCallees (e : Expr) : MetaM (List Expr) := do
   match e.getAppFnArgs with
   | (``Callees.cons, #[s, _, rest]) => return s :: (← readCallees rest)
   | (``Callees.nil, _) => return []
-  | _ => throwError "lean-go-spec: not a list of callees: {e}"
+  | _ => throwError "not a list of callees: {e}"
 
 structure SystemInfo where
   name : String
@@ -194,7 +194,7 @@ def renderSystemTest (info : ServiceInfo) (sys : SystemInfo) (src : Name) (pkg :
     if usesPkg out c.pkg.pkg then some c.pkg.path else none
   let imports := ["testing"] ++ (if hasIds then ["reflect"] else []) ++
     callees.map (fun c => s!"{c.pkg.path}/{c.pkg.pkg}test") ++
-    ["github.com/kitagry/lean-go-spec/go/lgs", "pgregory.net/rapid"] ++ calleeImports
+    [lgsPath, "pgregory.net/rapid"] ++ calleeImports
   return header src pkg imports ++ out
 
 end LeanGoSpec.Gen

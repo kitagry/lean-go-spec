@@ -192,7 +192,7 @@ def renderSpecTest (info : ServiceInfo) (src : Name) (pkg : String) (model : Mod
     if let some d := findDecl info n then out := out ++ (← renderDraw info d)
   out := out ++ refTables
   let imports := ["testing"] ++ (if hasIds then ["reflect"] else []) ++
-    ["github.com/kitagry/lean-go-spec/go/lgs", "pgregory.net/rapid"]
+    [lgsPath, "pgregory.net/rapid"]
   return header src pkg imports ++ out
 
 end LeanGoSpec.Gen

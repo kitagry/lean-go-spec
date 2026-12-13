@@ -40,7 +40,7 @@ def resetDoc : String :=
 def renderModel (info : ServiceInfo) (src : Name) (pkg pkgPath : String) (model : ModelExe)
     (hash : String) : String := Id.run do
   let mut out := header src s!"{pkg}test"
-    ["context", "testing", pkgPath, "github.com/kitagry/lean-go-spec/go/lgs"]
+    ["context", "testing", pkgPath, lgsPath]
   out := out ++ s!"const specHash = {goString hash}\n\n"
   out := out ++ s!"// Model is {info.decl} served by its Lean reference model, as a {pkg}.Handler.\n" ++
     "// An error that is not the spec's means the model process misbehaved.\n" ++
@@ -67,7 +67,7 @@ def renderModel (info : ServiceInfo) (src : Name) (pkg pkgPath : String) (model 
   return out
 
 def renderFaults (info : ServiceInfo) (src : Name) (pkg pkgPath : String) : String := Id.run do
-  let mut out := header src s!"{pkg}test" ["context", "errors", pkgPath, "github.com/kitagry/lean-go-spec/go/lgs"]
+  let mut out := header src s!"{pkg}test" ["context", "errors", pkgPath, lgsPath]
   out := out ++ s!"// Faulty sends every call to h through n, where rapid picks a fault. A\n" ++
     s!"// caller's test passes it to the caller as its {pkg}.Handler.\n" ++
     s!"func Faulty(h {pkg}.Handler, n *lgs.Net) {pkg}.Handler \{ return faulty\{h, n} }\n\n" ++

@@ -383,7 +383,7 @@ open Lean Elab Command
 
 /-- `#hunt svc [with gens] [cases n]`: run `n` (1000) scenarios and print the
 shrunk counterexample of the first invariant that breaks. -/
-syntax "#hunt " term (" with " term)? (&" cases " num)? : command
+syntax "#hunt " term:max (" with " term:max)? (&" cases " num)? : command
 
 macro_rules
   | `(#hunt $svc $[with $g]? $[cases $n]?) => do

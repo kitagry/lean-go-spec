@@ -2,7 +2,7 @@ import LeanGoSpec.Serve
 import LeanGoSpec.System
 
 /-!
-The CLI of a `System`, for the Go tests of its caller (docs/dsl.md, Q2): the
+The CLI of a `System`, for the Go tests of its caller (docs/reference.md, "Systems"): the
 test collects `Obs` from what it can observe (the caller's read operations and
 the callee's model) and asks which of the system's invariants it breaks. The
 invariants are evaluated by their Lean definitions, so the hole hunt and the Go

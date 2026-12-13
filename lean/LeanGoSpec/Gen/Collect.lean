@@ -152,7 +152,7 @@ def addConsts : PExpr → GenM Unit
     -- Go names drop the namespace, so `A.max` and `B.max` would share one const.
     match (← get).consts.find? (·.1 == n) with
     | some (_, v') =>
-      if v' != v then throwError "lean-go-spec: {c} and another constant are both {n} in Go"
+      if v' != v then throwError "{c} and another constant are both {n} in Go"
     | none => modify fun s => { s with consts := s.consts.push (n, v) }
   | .strLen e | .listLen e | .not e => addConsts e
   | .cmp _ a b | .and a b | .or a b => do addConsts a; addConsts b
@@ -198,7 +198,7 @@ partial def goType (e : Expr) : GenM GoTy := do
   | (``Int, #[]) => return .prim "int64"
   | (``String, #[]) => return .prim "string"
   | (``Bool, #[]) => return .prim "bool"
-  | (``PUnit, #[]) | (``Unit, #[]) => throwError "lean-go-spec: Unit reaches Go only as a Resp or the Config"
+  | (``PUnit, #[]) | (``Unit, #[]) => throwError "Unit reaches Go only as a Resp or the Config"
   | (``List, #[a]) => return .slice (← goType a)
   | (``Option, #[a]) => return .ptr (← goType a)
   | (``LeanGoSpec.Ref, #[a]) =>
@@ -213,18 +213,18 @@ partial def goType (e : Expr) : GenM GoTy := do
       modify fun s => { s with seen := s.seen.insert n }
       collectNamed n
     return .named (← goNameOf n)
-  | _ => throwError "lean-go-spec: no Go type for {e}"
+  | _ => throwError "no Go type for {e}"
 
 partial def collectNamed (n : Name) : GenM Unit := do
   let env ← getEnv
   let some (.inductInfo ind) := env.find? n
-    | throwError "lean-go-spec: {n} is not a structure or inductive"
+    | throwError "{n} is not a structure or inductive"
   let doc ← docOf n
   let name ← goNameOf n
   let isExternal := name.contains '.'
   -- Go names drop the namespace, so `A.Status` and `B.Status` would clash.
   if (← get).decls.any (·.goName == name) then
-    throwError "lean-go-spec: {n} and another type are both {name} in Go"
+    throwError "{n} and another type are both {name} in Go"
   if isStructure env n then
     let ctor := getStructureCtor env n
     let (data, rules) ← forallTelescopeReducing ctor.type fun xs _ => do
@@ -235,7 +235,7 @@ partial def collectNamed (n : Name) : GenM Unit := do
         if ← isProp d.type then
           match ← PExpr.parse d.type with
           | .ok p => rules := rules.push { field := d.userName, text := s!"{d.userName}: {p.text}", expr := p }
-          | .error m => throwError "lean-go-spec: {n}.{d.userName} does not translate to Go: {m}"
+          | .error m => throwError "{n}.{d.userName} does not translate to Go: {m}"
         else
           data := data.push (d.userName, d.type)
       return (data, rules)
@@ -258,7 +258,7 @@ partial def collectNamed (n : Name) : GenM Unit := do
     for c in ind.ctors do
       let info ← getConstInfoCtor c
       if info.numFields != 0 then
-        throwError "lean-go-spec: {c} has arguments; data-carrying inductives do not reach Go yet"
+        throwError "{c} has arguments; data-carrying inductives do not reach Go yet"
       let s := c.getString!
       ctors := ctors.push (s, s, ← docOf c)
     let pre := if n == (← get).errorType then "Err" else name
@@ -271,7 +271,7 @@ def checkUnique (what : String) (names : Array (String × String)) : MetaM Unit 
   for i in [0:names.size] do
     for j in [i+1:names.size] do
       if names[i]!.2 == names[j]!.2 then
-        throwError "lean-go-spec: {names[i]!.1} and {names[j]!.1} are both {names[j]!.2} in Go ({what}); \
+        throwError "{names[i]!.1} and {names[j]!.1} are both {names[j]!.2} in Go ({what}); \
           rename one"
 
 /-- Fails when a field name of `lean` cannot be its JSON key in a Go struct tag:
@@ -280,7 +280,7 @@ accept a quoted name either, so `json:"x'"` fails on every (un)marshal. -/
 def checkTagNames (lean : Name) (fields : Array GoField) : MetaM Unit := do
   for f in fields do
     if f.lean.toString.toList.any (",\\'\"`".toList.contains ·) then
-      throwError "lean-go-spec: field {f.lean} of {lean} cannot be a JSON key in a Go struct \
+      throwError "field {f.lean} of {lean} cannot be a JSON key in a Go struct \
         tag (encoding/json/v2 reserves `,`, `\\` and quotes there); rename it"
 
 /-- The names Go code generated from `c` declares, scope by scope: the package's
@@ -329,7 +329,7 @@ structure ServiceInfo where
 def stringLit (e : Expr) : MetaM String := do
   match ← whnfD e with
   | .lit (.strVal s) => return s
-  | e => throwError "lean-go-spec: expected a string literal, got {e}"
+  | e => throwError "expected a string literal, got {e}"
 
 /-- `Nat` / `Int`, alone or under `List` / `Option`: rule 3 rejects these as arguments. -/
 partial def rawNum (ty : Expr) : Bool :=
@@ -348,8 +348,8 @@ def collectServiceExpr (svc : Expr) (decl : Name) (external : List (NameSet × S
   let configTy ← field ``Service.Config
   let opTy ← field ``Service.Op
   let errTy ← field ``Service.Error
-  let .const opName _ := opTy | throwError "lean-go-spec: Op of {decl} is not a constant"
-  let .const errName _ := errTy | throwError "lean-go-spec: Error of {decl} is not a constant"
+  let .const opName _ := opTy | throwError "Op of {decl} is not a constant"
+  let .const errName _ := errTy | throwError "Error of {decl} is not a constant"
   let respFn := mkApp (Lean.mkConst ``Service.Resp) svc
   let go : GenM (Option GoTy × Array GoOp × String × Array GoTy) := do
     modify fun s => { s with errorType := errName }
@@ -362,7 +362,7 @@ def collectServiceExpr (svc : Expr) (decl : Name) (external : List (NameSet × S
         let args ← xs.mapM fun x => do
           let d ← x.fvarId!.getDecl
           if rawNum d.type then
-            throwError "lean-go-spec: {c} takes a raw Nat/Int `{d.userName}`; take an entity \
+            throwError "{c} takes a raw Nat/Int `{d.userName}`; take an entity \
               (a structure with the rules of the value) or a `Ref` instead"
           let ref := match d.type.getAppFnArgs with
             | (``LeanGoSpec.Ref, #[a]) => a.getAppFn.constName?
@@ -375,9 +375,9 @@ def collectServiceExpr (svc : Expr) (decl : Name) (external : List (NameSet × S
         return { ctor := c, name := goName c.getString!, doc := ← docOf c, args, resp : GoOp }
       ops := ops.push op
     let some (.inductInfo errInd) := (← getEnv).find? errName
-      | throwError "lean-go-spec: {errName} is not an inductive"
+      | throwError "{errName} is not an inductive"
     unless errInd.ctors.any (·.getString! == "invalidInput") do
-      throwError "lean-go-spec: {errName} needs an `invalidInput` constructor: the reference \
+      throwError "{errName} needs an `invalidInput` constructor: the reference \
         model answers with it when an argument breaks an entity's rules"
     let errGo ← goType errTy
     let extras ← extra.mapM goType

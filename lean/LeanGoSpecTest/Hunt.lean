@@ -68,3 +68,13 @@ derive_hunt_gens HuntTest.unconfigurable
 #hunt Booking.service
 
 end HuntTest
+
+namespace HuntTest
+
+-- `cases` sets how many scenarios run (`#hunt` used to read it as an argument
+-- of the service).
+/-- info: no invariant broke in 10 scenarios -/
+#guard_msgs in
+#hunt Booking.service cases 10
+
+end HuntTest

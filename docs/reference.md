@@ -1,0 +1,284 @@
+# Reference
+
+The DSL, the hole hunt, the reference model, the codegen and the generated Go
+code. The [tutorial](tutorial.md) walks through a first service.
+
+- [A service](#a-service)
+- [Rules](#rules)
+- [Types in Go](#types-in-go)
+- [JSON](#json)
+- [The hole hunt](#the-hole-hunt)
+- [The reference model](#the-reference-model)
+- [The codegen](#the-codegen)
+- [Systems](#systems)
+- [HTTP](#http)
+- [Limitations](#limitations)
+- [Renaming](#renaming)
+
+## A service
+
+A `Service` (in `LeanGoSpec.Core`) bundles a spec:
+
+| Field | Meaning |
+|---|---|
+| `name` | The service's name: the Go names of its model (`<name>-model`) and of its client in a caller |
+| `Config` | What a fresh service starts with. The tests draw it. `Unit` for none |
+| `State` | The state. Never reaches Go |
+| `Op`, `Resp : Op → Type` | The operations and the result type of each. A `Unit` result is a Go method that returns only an `error` |
+| `Error` | The errors of the spec. Needs an `invalidInput` constructor |
+| `init : Config → State`, `step : State → (op : Op) → Except Error (State × Resp op)` | The model. An error leaves the state unchanged |
+| `invariants : List (Inv State)` | Checked by the hole hunt after every step; `inv "name" (fun s => ...)` |
+| `tables` | The size of each `Table` field of the state. Derived; you do not write it |
+
+Mark the service with `@[api_service]` for the codegen. Every type that `Config`,
+`Op`, `Resp` and `Error` reach needs `deriving Api`; the codegen follows them,
+so types they do not reach (the state, counters only the spec keeps) stay out of
+Go.
+
+A structure with `Prop` fields is an **entity**: its data fields are checked
+against its rules when decoded, on both sides, and in Go only `New<Entity>`
+makes one. A rule may use `≤ < = ≠ ∧ ∨ ¬`, number literals, constants defined
+as numbers (they become Go constants), `String.length` and `List.length`; the
+codegen rejects any other rule and names the field.
+
+## Rules
+
+1. **References.** An argument or a result that points at an existing row is a
+   `Ref α`. The generators draw it from the rows that exist and one that does
+   not. In Go it is `<α>ID` (a `uint32`).
+2. **Tables.** Rows live in a `Table α` field of the state: `insert` appends and
+   returns the `Ref`, `find`, `set`, `rows`. There is no delete: a removed row is
+   a row in a final status. One `Table` per row type in a state.
+3. **Arguments are entities.** An operation takes entities, references,
+   structures and inductives with `deriving Api`, `String`, `Bool`, and `List` /
+   `Option` of those. A raw `Nat` or `Int` is an error: give the number its range
+   as an entity, or wrap a number without a range (an idempotency key's attempt)
+   in a plain structure.
+4. **Read operations.** A table that operations refer to should have an
+   operation that reads a row (it takes the `Ref` and returns a view); the codegen
+   warns otherwise. The tests can only see what read operations show.
+5. **Ledgers.** Keep money (or stock) moving as rows of a `Table` that a read
+   operation shows, not as counters. Then the invariants of a system can be
+   stated on what the tests observe.
+6. **Persistence.** A calling service's state survives a restart, unless its
+   `restart : State → State` says otherwise.
+7. **Messages have ids.** In a system, each request has a call id, and its reply
+   the same one. Faults name messages by call id and direction.
+8. **Send, then take the reply.** A service that calls others returns the
+   requests it sends from its user operations, and takes each reply, or timeout,
+   in a link per callee. See [Systems](#systems).
+9. **Synchronous calls only**, for now (`Channel.rpc`). Queues would go there.
+
+## Types in Go
+
+| Lean | Go |
+|---|---|
+| `Nat` in an entity, with an upper bound below 2^32 | `uint32` |
+| any other `Nat` | `uint64` |
+| `Int` | `int64` |
+| `String`, `Bool` | `string`, `bool` |
+| `List α`, `Option α` | `[]T`, `*T` |
+| `Ref α` | `<α>ID` (`uint32`) |
+| entity | a struct with unexported fields, `New<T>(...) (T, error)`, a getter per field |
+| inductive whose constructors take no arguments | a `string` type with a constant per constructor |
+| other structure | a struct |
+| the `Error` type | a `string` type that implements `error`; constants `Err<Constructor>` |
+
+A rule broken in `New<T>` is a `*ValidationError` naming the field and the rule
+as written in Lean (`hpos: 1 ≤ val`).
+
+## JSON
+
+Both sides use the same form, made by `deriving Api` in Lean and by the codegen
+in Go:
+
+- an inductive whose constructors take no arguments: a string (`"pending"`)
+- any other inductive (operations): an object tagged by `$tag`, with the
+  arguments by name: `{"$tag":"charge","key":{"res":0,"attempt":0},"amount":3}`
+- a structure: an object of its fields; an entity with one data field is that
+  value (`3`)
+- `Ref α`: a number; `Option`: `null` or the value; `List`: an array
+
+Decoding is strict, the same way on both sides: every key is required, an
+unknown key is an error, `null` only stands for an `Option`, and a number is an
+integer only if its decimal digits do not outnumber its exponent (`1e2` and
+`1.5e1` are integers, `1.0` is not). A value Go cannot hold (a `Nat` past
+`uint64`, an `Int` past `int64`, an id past `uint32`) breaks a rule. A decoding
+error is *malformed* (shape) or a *broken rule* (invalid); the reference model
+answers the first with a protocol error and the second with `invalidInput`.
+
+## The hole hunt
+
+```lean
+import LeanGoSpec.Hunt
+
+derive_hunt_gens My.service     -- generators for every type the config and operations reach
+#hunt My.service                -- 1000 scenarios; prints the shrunk counterexample
+```
+
+`#hunt svc with gens` takes generators of your own, `#hunt svc cases n` runs
+`n` scenarios in place of 1000; `hunt_gens% svc` gives the
+derived ones as a value. In code, `huntSeed svc gens invariants cases seed`
+returns the first violation, shrunk.
+
+A scenario is a config and a list of operations, with lengths growing like
+Plausible's. Values come from small domains: an entity's `Nat` from
+`0..min(bound + 1, 20)` (one past the bound, so its rule is tested), and now and
+then the bound itself when it is larger; a `Ref` into a table the config filled
+with `n` rows mostly from those rows, otherwise from `0..3` and the rows the
+operations make. Shrinking drops operations and renumbers the references after
+a dropped one. `#hunt` fails, rather than reporting nothing, when no config
+could be drawn.
+
+A system: `system_gens% sys` (after `derive_hunt_gens` on the caller and every
+callee), then `huntSeed sys.toService ...`. Its events are the caller's
+operations and the network's: deliver, drop or duplicate a message in flight,
+a timeout, a restart.
+
+## The reference model
+
+```lean
+def main : IO UInt32 := LeanGoSpec.serve My.service (spec_hash% My)
+```
+
+JSON Lines on stdin and stdout:
+
+| Request | Answer |
+|---|---|
+| `{"$hello":{}}` | `{"ok":{"specHash":"..."}}` |
+| `{"$reset":<Config>}` | `{"ok":{"<row type>":<rows>,...}}`: the rows the config made |
+| an operation | `{"ok":<Resp>}` or `{"error":"<Error>"}` |
+| anything malformed | `{"protocolError":"..."}` |
+
+`spec_hash% M` hashes the compiled modules of `M`'s lake package that `M`
+imports. The generated tests embed the hash they were generated from and stop
+when the model's differs (run `go generate`).
+
+A system's model, `LeanGoSpec.serveSystem sys (spec_hash% M)`, answers
+`{"$check":<Obs>}` with the names of the invariants `Obs` breaks.
+
+## The codegen
+
+```
+lake exe lean-go-spec gen <Module> --out <dir> --go-package <pkg> [--service <decl>] [--model-exe <exe>]
+lake exe lean-go-spec gen <Module> --out <dir> --go-package <pkg> --callee <name>=<dir> ...
+```
+
+Run it from the lake package of the spec. The first form generates a service
+(`@[api_service]` in the module); the second the caller of the module's
+`@[api_system]`, with one `--callee` per callee (its service name and the
+directory of its generated Go package, whose last element is the package name).
+
+| File | What |
+|---|---|
+| `types_gen.go` | The types, `New<Entity>`, the strict JSON decoding |
+| `api_gen.go` | `Handler`, and `<Callee>Client` for each callee of a caller |
+| `spec_gen_test.go` | `TestSpec`: your Handler and the reference model, operation by operation |
+| `http_gen.go` | `NewHTTPHandler(h Handler) http.Handler` |
+| `http_gen_test.go` | `TestHTTP`: the HTTP layer and the model, with broken requests |
+| `<pkg>test/model_gen.go` | The model as a `Handler`: a callee for a caller's tests |
+| `<pkg>test/faults_gen.go` | `Faulty(h, net)`: a `Handler` that sends every call through faults |
+| `system_gen_test.go` (caller) | `TestSystem`: the caller against the callees' models with faults; the system's invariants after every operation |
+
+You write the implementation and one function in a `_test.go` file:
+
+```go
+func newTestHandler(config Capacity) Handler                         // a service with a config
+func newTestHandler() Handler                                       // without
+func newTestHandler(inventory InventoryClient, payment PaymentClient) Handler  // a caller
+```
+
+The tests find a model in the lake package's `.lake/build/bin`, by its path
+from the generated file; `<NAME>_MODEL` (the service name in capitals) points
+them elsewhere.
+
+## Systems
+
+A service that calls others is one `CallingService`:
+
+```lean
+abbrev Callees : List Sig := [Inventory.service.sig, Payment.service.sig]
+
+def service : CallingService where
+  name := "order"
+  Config := Unit
+  State := State
+  init _ := ⟨.empty⟩
+  Op := Op
+  Resp := Op.Resp
+  Error := ApiError
+  callees := Callees
+  send := send          -- State → (op : Op) → Except ApiError (State × op.Resp × List (Out Callees))
+  links := .cons ⟨onStock, onStockTimeout⟩ (.cons ⟨onPay, onPayTimeout⟩ .nil)
+```
+
+`Out Callees` is a request to one of the callees; make one with
+`Out.to Payment.service (.charge key amount)`. Each link takes one callee's
+replies, typed by that callee's API (`onReply : State → (op : Payment.Op) →
+Except Payment.ApiError op.Resp → State × List (Out Callees)`), and its timeouts.
+The service's `step` is `send` without the requests, so the two cannot disagree.
+
+A `System` puts the caller with its callees and states invariants on what the
+tests observe:
+
+```lean
+@[api_system]
+def store : System where
+  name := "store"
+  caller := Order.service
+  callees := .cons Inventory.service (.cons Payment.service .nil)
+  Obs := Obs
+  sources := [("orders", .caller "list"), ("holds", .callee "inventory" "holds"),
+              ("ledger", .callee "payment" "ledger")]
+  invariants := [inv "K1 settledIsConsistent" settledIsConsistent]
+```
+
+`callees` are services whose API matches `caller.callees`, so a callee with a
+hole opened fits. Each field of `Obs` comes from a read operation: `.caller op`
+(no argument), `.callerEach op arg` (every row of the table its `Ref` argument
+points at), `.callee name op`. The hole hunt and the Go test read the same
+operations; a source that names an operation or a callee that does not exist is
+an error when the system is declared.
+
+## HTTP
+
+`NewHTTPHandler(h)` serves `POST /<operation>`; the body is the arguments as a
+JSON object keyed by their Lean names, decoded as in [JSON](#json).
+
+| Answer | Status |
+|---|---|
+| `{"ok":<Resp>}` | 200 |
+| `{"error":"invalidInput"}` | 400 |
+| `{"error":"<another error of the spec>"}` | 422 |
+| `{"protocolError":"..."}`: a malformed request | 400 (413 for a body over 1 MiB) |
+| `{"internalError":"..."}`: the Handler failed outside the spec | 500 |
+
+## Limitations
+
+- Lean v4.36.0 only; Go 1.27.
+- Calls between services are synchronous; no queues.
+- A Go test does not restart the caller (the hole hunt does).
+- A Go caller test checks the system's invariants; it does not compare the
+  caller's answers with a model of the whole system.
+- Inductives whose constructors take arguments do not reach Go, except the
+  operations.
+- A rule comparing fields of different widths may not compile in Go.
+- A JSON object with a key twice: Lean keeps the last one, Go rejects it.
+- `callerEach` reads every row of the table in Lean and the rows it has seen in
+  Go; a caller whose config makes rows reads more in Lean.
+
+## Renaming
+
+The names a rename touches, all of them:
+
+| Name | Where |
+|---|---|
+| The tool and the Go library's import path | `lean/LeanGoSpec/Gen/Names.lean` (`toolName`, `lgsPath`) — the generated code and the codegen's messages take them from there |
+| The lake packages | `lean/lakefile.toml` (`name`, the `lean-go-spec` executable), `examples/lakefile.toml` (`name`, `require`); the `lake-manifest.json` beside each, which `lake update` rewrites |
+| The Go module | `go/go.mod`, `examples/go.mod` (`require`, `replace`), the import paths in the examples' hand-written Go files, the package doc of `go/lgs/proc.go` |
+| The Lean library | the `LeanGoSpec` directory and module names, `import LeanGoSpec...` in specs |
+| The codegen command | `examples/gen.sh`, `go/internal/fixture/gen.go`, the doc comment of `lean/LeanGoSpecGen.lean` |
+| Generated Go files (`*_gen.go`, `*_gen_test.go`) | none to edit: `go generate` rewrites them from `Names.lean` |
+| Documents | `README.md`, `docs/tutorial.md`, this file. `docs/notes-ja/` is a record and keeps the old names |
+
+`scripts/ci.sh` checks that the old names appear nowhere else.

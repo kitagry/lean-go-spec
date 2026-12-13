@@ -2,7 +2,7 @@ import LeanGoSpecTest.Booking
 import LeanGoSpec
 import LeanGoSpec.Gen.Collect
 
-/-! The codegen enforces the DSL rules of docs/dsl.md. -/
+/-! The codegen enforces the DSL rules of docs/reference.md. -/
 
 open LeanGoSpec LeanGoSpec.Gen
 

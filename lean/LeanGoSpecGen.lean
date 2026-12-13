@@ -4,7 +4,7 @@ import LeanGoSpec.Gen.HTTP
 import LeanGoSpec.Serve
 
 /-!
-`lean-go-spec gen <Module> --out <dir> --go-package <pkg> [--service <decl>]`
+`lean-go-spec gen <Module> --out <dir> --go-package <pkg> [--service <decl>] [--model-exe <exe>]`
 
 Imports the (already built) module, finds its `@[api_service]` value and writes
 the Go files. Run it with `lake exe lean-go-spec` so the module is on the path.
@@ -13,8 +13,8 @@ the Go files. Run it with `lake exe lean-go-spec` so the module is on the path.
 open Lean Meta LeanGoSpec LeanGoSpec.Gen
 
 def usage : String :=
-  "usage: lean-go-spec gen <Module> --out <dir> --go-package <pkg> [--service <decl>]\n" ++
-  "       lean-go-spec gen <Module> --out <dir> --go-package <pkg> --callee <name>=<dir>...\n" ++
+  s!"usage: {toolName} gen <Module> --out <dir> --go-package <pkg> [--service <decl>] [--model-exe <exe>]\n" ++
+  s!"       {toolName} gen <Module> --out <dir> --go-package <pkg> --callee <name>=<dir>...\n" ++
   "         (the caller of the module's @[api_system]; one --callee per callee, named by its\n" ++
   "         service name, whose package is the last element of <dir>)"
 
@@ -117,7 +117,7 @@ def genSystem (a : Args) : IO Unit := do
   initSearchPath (← findSysroot)
   let env ← importModules #[{ module := a.module }] {} (trustLevel := 1024)
   let sys ← IO.ofExcept (findSystem env a.module)
-  let ctx : Core.Context := { fileName := "<lean-go-spec>", fileMap := default }
+  let ctx : Core.Context := { fileName := s!"<{toolName}>", fileMap := default }
   let field (f : Name) := mkApp (Lean.mkConst f) (Lean.mkConst sys)
   let run {α} (x : MetaM α) : IO α := do return (← (x.run').toIO ctx { env }).1
   let obsTy ← run (whnfD (field ``System.Obs))
@@ -149,7 +149,7 @@ def genSystem (a : Args) : IO Unit := do
       callees := callees.modify j ({ · with config := info.extras[next]? })
       next := next + 1
   let sysInfo ← run (collectSystem sys)
-  for w in info.warnings do IO.eprintln s!"lean-go-spec: warning: {w}"
+  for w in info.warnings do IO.eprintln s!"{toolName}: warning: {w}"
   let test ← IO.ofExcept <| renderSystemTest info sysInfo a.module a.pkg callees.toList
     (← modelExeOf a sysInfo.name a.out) (← specHash env a.module)
   let pkgs := callees.toList.map (·.pkg)
@@ -168,9 +168,9 @@ def gen (a : Args) : IO Unit := do
   initSearchPath (← findSysroot)
   let env ← importModules #[{ module := a.module }] {} (trustLevel := 1024)
   let svc ← IO.ofExcept (findService env a.module a.service)
-  let ctx : Core.Context := { fileName := "<lean-go-spec>", fileMap := default }
+  let ctx : Core.Context := { fileName := s!"<{toolName}>", fileMap := default }
   let (info, _) ← (collectService svc |>.run').toIO ctx { env }
-  for w in info.warnings do IO.eprintln s!"lean-go-spec: warning: {w}"
+  for w in info.warnings do IO.eprintln s!"{toolName}: warning: {w}"
   IO.FS.createDirAll s!"{a.out}/{a.pkg}test"
   let model ← modelExeOf a info.name a.out
   let hash ← specHash env a.module
@@ -194,7 +194,7 @@ def main : List String → IO UInt32
       try
         if a.callees.isEmpty then gen a else genSystem a
         return 0
-      catch e => IO.eprintln s!"lean-go-spec: {e}"; return 1
+      catch e => IO.eprintln s!"{toolName}: {e}"; return 1
   | _ => do
     IO.eprintln usage
     return 2
