@@ -327,7 +327,8 @@ Not supported:
 
 ## Learn more
 
-- [Tutorial](docs/tutorial.md): a service from an empty directory.
+- [Tutorial](docs/tutorial.md): a service from an empty directory
+  ([日本語版](docs/ja/tutorial.md)).
 - [Reference](docs/reference.md): the DSL rules, the types in Go, JSON, the hunt,
   the codegen, systems of services, HTTP.
 - [Contributing](CONTRIBUTING.md): the repository layout, building and testing.

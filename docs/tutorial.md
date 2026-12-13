@@ -2,7 +2,11 @@
 
 This builds a small service from an empty directory: its spec in Lean, a hunt
 for holes in the spec, the generated Go code, and an implementation the
-generated tests check. It takes about fifteen minutes.
+generated tests check; then an operation whose answer the spec leaves to the
+implementation, and tests against a server with routes of its own. It takes
+about half an hour.
+
+[日本語版](ja/tutorial.md)
 
 You need [elan](https://github.com/leanprover/elan) (it installs the Lean
 version a project asks for) and Go 1.27.
@@ -385,9 +389,356 @@ HTTP/1.1 422 Unprocessable Entity
 Each operation is `POST /<operation>` with its arguments as a JSON object; the
 statuses are in the [reference](reference.md#http).
 
+## 9. Leave a choice to the implementation
+
+A lucky draw: `draw` picks a winner among the bookings, and the spec does not
+say which. Any booked booking may win, so the implementation may pick at
+random, and the tests cannot compare its answer with one expected answer. The
+spec lists the answers it allows instead, and the tests check the
+implementation's answer against them.
+
+Add to `tickets/Tickets.lean` the winners to the state, the operation, and the
+bookings a draw may pick:
+
+```lean
+structure State where
+  capacity : Capacity
+  free : Nat
+  bookings : Table Booking
+  winners : List (Ref Booking)
+```
+
+```lean
+  | get (id : Ref Booking)
+  /-- Draw a winner among the bookings: the implementation picks which. -/
+  | draw
+  deriving Api
+
+abbrev Op.Resp : Op → Type
+  | .book _ => Ref Booking
+  | .cancel _ => Unit
+  | .get _ => BookingView
+  | .draw => Ref Booking
+
+/-- The bookings a draw may pick. -/
+def drawable (s : State) : List (Ref Booking) :=
+  (List.range s.bookings.size).map (⟨·⟩) |>.filter fun id =>
+    (s.bookings.find id).any (·.status = .booked)
+```
+
+Add a case to `step`: it still gives one answer (the first drawable booking).
+Then `stepWith` gives every answer the spec allows:
+the choice `some id` wins with `id`, the choice `none` answers `notFound` when
+there is no booking to draw, and a choice the spec does not allow gives `none`.
+
+```lean
+  | .draw => do
+    let id ← (drawable s).head?.orThrow .notFound
+    return ({ s with winners := id :: s.winners }, id)
+
+/-- `draw` chooses a booking (`none` when there is none to choose); the other
+operations choose nothing. -/
+abbrev Op.Choice : Op → Type
+  | .draw => Option (Ref Booking)
+  | _ => Unit
+
+/-- The answers the spec allows: `draw` may answer any drawable booking. -/
+def stepWith (s : State) : (op : Op) → op.Choice → Option (Except ApiError (State × op.Resp))
+  | .draw, some id =>
+    if id ∈ drawable s then some (.ok ({ s with winners := id :: s.winners }, id)) else none
+  | .draw, none => if drawable s = [] then some (.error .notFound) else none
+  | .book seats, () => some (step s (.book seats))
+  | .cancel id, () => some (step s (.cancel id))
+  | .get id, () => some (step s (.get id))
+```
+
+A new invariant, and the service:
+
+```lean
+/-- No booking wins twice. -/
+def winOnce (s : State) : Bool := s.winners.Nodup
+
+@[api_service]
+def service : Service where
+  name := "tickets"
+  Config := Capacity
+  State := State
+  init c := ⟨c, c.val, .empty, []⟩
+  Op := Op
+  Resp := Op.Resp
+  Error := ApiError
+  step := step
+  Choice := Op.Choice
+  stepWith := some stepWith
+  candidates s
+    | .draw => none :: (drawable s).map some
+    | .book _ => [()]
+    | .cancel _ => [()]
+    | .get _ => [()]
+  reveal
+    | .draw, id => some (some id)
+    | _, _ => none
+  invariants := [inv "seatsAddUp" seatsAddUp, inv "winOnce" winOnce]
+```
+
+- `candidates` lists the choices to try in a state. The tests check an answer by
+  trying them.
+- `reveal` reads the choice back from an answer: the winner is the answer.
+
+The hunt now draws the choices too:
+
+```
+$ lake build Tickets.Hunt
+info: tickets/Tickets/Hunt.lean:5:0: winOnce breaks after 4 operation(s)
+  config: 18
+  book seats=1 [choice null]
+  book seats=1 [choice null]
+  draw [choice 0]
+  draw [choice 0]
+```
+
+A booking can win twice. Fix `drawable`: a booking that has won is not drawn
+again.
+
+```lean
+    (s.bookings.find id).any (·.status = .booked) && !s.winners.contains id
+```
+
+Add `#check_spec Tickets.service` to `tickets/Tickets/Hunt.lean`:
+
+```
+$ lake build Tickets.Hunt
+info: tickets/Tickets/Hunt.lean:5:0: no invariant broke in 1000 scenarios
+info: tickets/Tickets/Hunt.lean:6:0: Tickets.service: checked by the library (reveal, then the candidates); not proved to agree with the spec
+```
+
+The library's check accepts exactly the answers `stepWith` allows once the
+candidates cover every allowed outcome. A theorem marked `@[check_iff]` proves
+it (`Service.checkBuiltin_iff` does most of the work); the proof is optional, and
+the codegen warns while there is none.
+
+```
+$ go generate ./...
+lean-go-spec: warning: the check of Tickets.service is not proved to agree with its spec (no @[check_iff] theorem; see #check_spec)
+wrote tickets/types_gen.go
+...
+```
+
+The `Handler` gets `Draw(ctx context.Context) (BookingID, error)`. Implement it
+at random, in `tickets/memory.go` (with `won map[BookingID]bool` in `Memory`,
+made in `NewMemory`, and `math/rand/v2` imported):
+
+```go
+// Draw picks a winner at random among the booked bookings that have not won.
+func (m *Memory) Draw(context.Context) (BookingID, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var drawable []BookingID
+	for _, b := range m.bookings {
+		if b.Status == StatusBooked && !m.won[b.ID] {
+			drawable = append(drawable, b.ID)
+		}
+	}
+	if len(drawable) == 0 {
+		return 0, ErrNotFound
+	}
+	id := drawable[rand.IntN(len(drawable))]
+	m.won[id] = true
+	return id, nil
+}
+```
+
+```
+$ go test ./...
+ok  	example.com/tickets/tickets	0.203s
+```
+
+The tests send each answer to the reference model, which checks it against the
+spec and moves to the state it leads to. Forget `!m.won[b.ID]`, and a booking
+wins twice:
+
+```
+$ go test -run TestSpec ./tickets/
+--- FAIL: TestSpec (0.14s)
+    spec_gen_test.go:24: [rapid] failed after 3 tests: map[$tag:draw]: the spec does not allow the handler's answer {"ok":0}: no answer the spec allows; it allows [{"error":"notFound"}]
+        ...
+    model.go:141: [rapid] draw config.val: 0x1
+    spec_gen_test.go:32: [rapid] draw action: "book"
+    spec_gen_test.go:79: [rapid] draw seats.val: 0x1
+    spec_gen_test.go:32: [rapid] draw action: "draw"
+    spec_gen_test.go:32: [rapid] draw action: "draw"
+```
+
+## 10. Test a server that has its own routes
+
+A service may already have an HTTP API of its own, with routes, statuses and ids
+unlike `NewHTTPHandler`'s. Declare its routes next to the spec, and the tests
+drive the real server through them. In `tickets/Tickets.lean`, before
+`end Tickets`:
+
+```lean
+/-- The same API as a REST service of its own: ids from 1, a booking answered
+with 201, and its own status for each error. -/
+@[api_routes]
+def routes : Routes where
+  service := service
+  routes := [
+    { op := "book", path := "/bookings", ok := 201 },
+    { op := "cancel", method := .delete, path := "/bookings/{id}" },
+    { op := "get", method := .get, path := "/bookings/{id}" },
+    { op := "draw", path := "/draws" } ]
+  errors := [("invalidInput", 400), ("notFound", 404), ("soldOut", 409)]
+  idBase := 1
+  lenient := true
+```
+
+`{id}` in a path is the argument `id`; the other arguments are the JSON body.
+`idBase := 1` says the server's ids count from 1, and `lenient := true` that it
+ignores keys it does not know.
+
+`tickets/server.go` is such a server:
+
+```go
+package tickets
+
+import (
+	"encoding/json/v2"
+	"errors"
+	"net/http"
+	"strconv"
+)
+
+// NewServer serves h as a REST API: ids count from 1, a booking is answered
+// with 201, and each error has a status of its own.
+func NewServer(h Handler) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /bookings", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Seats uint32 `json:"seats"`
+		}
+		if err := json.UnmarshalRead(r.Body, &req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		seats, err := NewSeats(req.Seats)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		id, err := h.Book(r.Context(), seats)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_ = json.MarshalWrite(w, uint64(id)+1)
+	})
+	mux.HandleFunc("DELETE /bookings/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if id, ok := pathID(w, r); ok {
+			if err := h.Cancel(r.Context(), id); err != nil {
+				writeError(w, err)
+			}
+		}
+	})
+	mux.HandleFunc("GET /bookings/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if id, ok := pathID(w, r); ok {
+			b, err := h.Get(r.Context(), id)
+			if err != nil {
+				writeError(w, err)
+				return
+			}
+			_ = json.MarshalWrite(w, map[string]any{"id": uint64(b.ID) + 1, "seats": b.Seats.Val(), "status": b.Status})
+		}
+	})
+	mux.HandleFunc("POST /draws", func(w http.ResponseWriter, r *http.Request) {
+		id, err := h.Draw(r.Context())
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		_ = json.MarshalWrite(w, uint64(id)+1)
+	})
+	return mux
+}
+
+func pathID(w http.ResponseWriter, r *http.Request) (BookingID, bool) {
+	n, err := strconv.ParseUint(r.PathValue("id"), 10, 32)
+	if err != nil || n == 0 {
+		http.Error(w, "no such booking", http.StatusNotFound)
+		return 0, false
+	}
+	return BookingID(n - 1), true
+}
+
+func writeError(w http.ResponseWriter, err error) {
+	status := http.StatusInternalServerError
+	switch {
+	case errors.Is(err, ErrNotFound):
+		status = http.StatusNotFound
+	case errors.Is(err, ErrSoldOut):
+		status = http.StatusConflict
+	case errors.Is(err, ErrInvalidInput):
+		status = http.StatusBadRequest
+	}
+	http.Error(w, err.Error(), status)
+}
+```
+
+`tickets/server_test.go` starts a fresh one for each case:
+
+```go
+package tickets
+
+import (
+	"net/http/httptest"
+
+	"pgregory.net/rapid"
+)
+
+func newTestServer(t *rapid.T, c Capacity) string {
+	srv := httptest.NewServer(NewServer(NewMemory(c)))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+```
+
+```
+$ go generate ./...
+...
+wrote tickets/http_client_gen_test.go
+wrote tickets/server_gen_test.go
+$ go test -v -run 'TestServer' ./tickets/
+--- PASS: TestServer (0.26s)
+--- PASS: TestServerRequests (0.28s)
+ok  	example.com/tickets/tickets	0.551s
+```
+
+`TestServer` runs `TestSpec`'s operations through the routes. `TestServerRequests`
+sends requests, some broken on purpose, and checks the server answers 400
+exactly when the model rejects the request. Forget the `ErrSoldOut` case in
+`writeError`, a bug `TestSpec` cannot see:
+
+```
+$ go test -run 'TestServer$' ./tickets/
+--- FAIL: TestServer (0.14s)
+    server_gen_test.go:25: [rapid] failed after 1 tests: handler returned an error outside the spec: POST /bookings: unexpected status 500: soldOut
+        ...
+    model.go:141: [rapid] draw config.val: 0x0
+    server_gen_test.go:33: [rapid] draw action: "book"
+    spec_gen_test.go:79: [rapid] draw seats.val: 0x1
+```
+
+`go test -run TestServer ./tickets/ -args -base-url=http://host:port` drives a
+server that is already running, in any language; the routes then need a `reset`
+path (see the [reference](reference.md#an-existing-http-api)).
+
 ## Next
 
 - A service that calls other services: `examples/shop` (reservations calling a
   payment service) and `examples/store` (orders calling stock and payments).
   The [reference](reference.md#systems) explains `CallingService` and `System`.
+- A spec whose answers cannot be listed: `examples/search` (a search API that
+  may rank its hits in any order) checks an answer by hand (`checkWith`) and
+  proves the check agrees with the spec, after
+  https://www.m3tech.blog/entry/lean-api-verification.
 - The [reference](reference.md) has the DSL rules and the codegen's options.
