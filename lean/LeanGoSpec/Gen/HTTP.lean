@@ -132,7 +132,10 @@ def renderHTTPCases (info : ServiceInfo) (values seen : Bool) : Except String St
     let resp := match op.resp with
       | some r => r.render
       | none => "struct{}"
-    let check := s!"lgs.CheckHTTP[{resp}](t, m, {goString tag}, body, srv, {values})"
+    -- A spec that allows more than one answer checks the HTTP layer's answer.
+    let check := if values && info.checked
+      then s!"lgs.CheckHTTPObserve[{resp}](t, m, {goString tag}, body, srv)"
+      else s!"lgs.CheckHTTP[{resp}](t, m, {goString tag}, body, srv, {values})"
     out := out ++ s!"\t\t\t{goString tag}: func(t *rapid.T) \{\n" ++ code ++
       s!"\t\t\t\tbody := lgs.Mutate(t, {body})\n"
     if seen && op.resp.isSome then

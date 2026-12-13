@@ -5,7 +5,7 @@
 | Path | What |
 |---|---|
 | `lean/` | The lake package `lean-go-spec`: the Lean library `LeanGoSpec` (the DSL, the hole hunt, the reference model), the codegen (`LeanGoSpecGen`, the `lean-go-spec` executable), and the library's own checks (`LeanGoSpecTest`, on small fixtures) |
-| `go/` | The Go module: `lgs`, the library the generated tests use (model processes, faults, generators, the HTTP check), and `internal/fixture`, generated from a fixture to check the codegen |
+| `go/` | The Go module: `lgs`, the library the generated tests use (model processes, faults, generators, the HTTP check), and `internal/fixture` and `internal/pick`, generated from fixtures to check the codegen (`pick` for a spec that allows more than one answer) |
 | `examples/` | A lake package and a Go module of their own. Each example is a directory with its Lean spec and its Go code side by side: `reservation`, `payment`, `inventory`, and the systems `shop` (reservations calling payments) and `store` (orders calling stock and payments). `ExamplesTest` holds the examples' checks |
 | `docs/` | The tutorial and the reference. `docs/notes-ja/` keeps the development notes (Japanese) |
 | `scripts/ci.sh` | Everything CI checks |
@@ -51,6 +51,6 @@ It checks:
 ## Changes to the codegen
 
 Every edit under `lean/LeanGoSpec` changes the spec hash of the codegen's own
-fixture (`go/internal/fixture`), so run `go generate` there too. A change to the
-generated code shows in the `*_gen.go` files of `go/internal/fixture` and of
-every example; review those diffs with the change.
+fixtures (`go/internal/fixture`, `go/internal/pick`), so run `go generate` there
+too. A change to the generated code shows in the `*_gen.go` files of those
+fixtures and of every example; review those diffs with the change.

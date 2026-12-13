@@ -180,9 +180,15 @@ def renderSpecTest (info : ServiceInfo) (src : Name) (pkg : String) (model : Mod
       out := out ++ s!"\t\t\t\tif !({" && ".intercalate oks.toList}) \{\n\t\t\t\t\tlgs.ExpectInvalid(t, m, op)\n\t\t\t\t\treturn\n\t\t\t\t}\n"
     let call := s!"h.{op.name}({", ".intercalate ("ctx" :: (op.args.map (testLocal ·.lean)).toList)})"
     match op.resp with
-    | none => out := out ++ s!"\t\t\t\tlgs.CheckErr[{info.error}](t, m, op, {call})\n"
+    | none =>
+      if info.checked then
+        out := out ++ s!"\t\t\t\tlgs.Observe[{info.error}](t, m, op, nil, {call})\n"
+      else
+        out := out ++ s!"\t\t\t\tlgs.CheckErr[{info.error}](t, m, op, {call})\n"
     | some _ =>
-      out := out ++ s!"\t\t\t\tgot, err := {call}\n\t\t\t\tlgs.Check[{info.error}](t, m, op, got, err)\n"
+      -- A spec that allows more than one answer checks the Handler's answer.
+      let compare := if info.checked then "Observe" else "Check"
+      out := out ++ s!"\t\t\t\tgot, err := {call}\n\t\t\t\tlgs.{compare}[{info.error}](t, m, op, got, err)\n"
       if hasIds then
         out := out ++ "\t\t\t\tif err == nil {\n\t\t\t\t\trefs.SeenIn(got)\n\t\t\t\t}\n"
     out := out ++ "\t\t\t},\n"

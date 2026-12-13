@@ -1,5 +1,6 @@
 import Lean
 import LeanGoSpec.Core
+import LeanGoSpec.Check
 
 /-!
 The reference model CLI of a service, as a library function.
@@ -8,6 +9,8 @@ JSON Lines on stdin/stdout, one reply per request:
 - `{"$hello":{}}` → `{"ok":{"specHash":"..."}}`. The generated Go code embeds
   the hash it was generated from and stops when the two differ, so a spec
   edited without rebuilding the CLI (or regenerating Go) is caught.
+- `{"$observe":<Op>,"out":...}` / `{"$decode":<Op>}`: see `handleObserve` and
+  `handleDecode`, for answers the spec does not fix.
 - `{"$reset":<Config>}` → `{"ok":{<table>:<rows>,...}}`: start a new run. The
   answer is how many rows of each table the config created.
 - an `Op` → `{"ok":<Resp op>}` or `{"error":<Error>}`. An argument that breaks
@@ -25,19 +28,85 @@ open Lean
 
 def protocolError (msg : String) : Json := Json.mkObj [("protocolError", toJson msg)]
 
-def handleOp (svc : Service) (st : svc.State) (j : Json) : Option svc.State × Json :=
+/-- The operation `j`, or the reply to a request that does not decode: a
+protocol error, or `invalidInput` for an argument that breaks a rule. -/
+def Service.decodeOp (svc : Service) (j : Json) : Except Json svc.Op :=
   let _ := svc.opApi
   let _ := svc.errorApi
   match (Api.dec j : Except DecodeError svc.Op) with
-  | .error (.shape m) => (none, protocolError m)
+  | .error (.shape m) => .error (protocolError m)
   | .error (.invalid _) =>
     match (Api.dec (Json.str "invalidInput") : Except DecodeError svc.Error) with
-    | .ok e => (none, Json.mkObj [("error", Api.enc e)])
-    | .error _ => (none, protocolError "the Error type has no invalidInput")
+    | .ok e => .error (Json.mkObj [("error", Api.enc e)])
+    | .error _ => .error (protocolError "the Error type has no invalidInput")
+  | .ok op => .ok op
+
+def handleOp (svc : Service) (st : svc.State) (j : Json) : Option svc.State × Json :=
+  let _ := svc.errorApi
+  match svc.decodeOp j with
+  | .error r => (none, r)
   | .ok op =>
     match svc.step st op with
     | .ok (st', r) => (some st', Json.mkObj [("ok", @Api.enc _ (svc.respApi op) r)])
     | .error e => (none, Json.mkObj [("error", Api.enc e)])
+
+/-- The answers the spec allows for `op` in `s`, for a rejection's message: the
+step's answer, or the answers of the candidates (a few of them). -/
+def Service.allowedAnswers (svc : Service) (s : svc.State) (op : svc.Op) : List String :=
+  let _ := svc.errorApi
+  let _ := svc.respApi op
+  let describe : Except svc.Error (svc.State × svc.Resp op) → String
+    | .ok (_, r) => (Json.mkObj [("ok", Api.enc r)]).compress
+    | .error e => (Json.mkObj [("error", Api.enc e)]).compress
+  let all := match svc.stepWith with
+    | none => [describe (svc.step s op)]
+    | some f => (svc.candidates s op).filterMap fun c => (f s op c).map describe
+  (all.eraseDups.take 5)
+
+/-- `{"$observe":<Op>,"out":{"ok":<Resp>}|{"error":<Error>}}`: an implementation's
+answer, checked against the spec (`Service.check`). Accepted: the state moves to
+the one the answer leads to, and the reply names the invariants that state
+breaks (`{"ok":{"broken":[...]}}`). Rejected: `{"rejected":"..."}` with the
+answers the spec would allow. -/
+def handleObserve (svc : Service) (st : svc.State) (j : Json) : Option svc.State × Json :=
+  let _ := svc.opApi
+  let _ := svc.errorApi
+  match j.getObjVal? "$observe", j.getObjVal? "out" with
+  | .ok opJ, .ok outJ =>
+    match (Api.dec opJ : Except DecodeError svc.Op) with
+    | .error (.shape m) | .error (.invalid m) => (none, protocolError s!"$observe: {m}")
+    | .ok op =>
+      let _ := svc.respApi op
+      let out : Except String (Except svc.Error (svc.Resp op)) :=
+        match outJ.getObjVal? "ok", outJ.getObjVal? "error" with
+        | .ok r, _ => (Api.dec r).map Except.ok |>.mapError (s!"{repr ·}")
+        | _, .ok e => (Api.dec e).map Except.error |>.mapError (s!"{repr ·}")
+        | _, _ => .error "out is neither {\"ok\":...} nor {\"error\":...}"
+      match out with
+      | .error m => (none, Json.mkObj [("rejected", toJson s!"the answer does not decode: {m}")])
+      | .ok out =>
+        match svc.check st op out with
+        | some s' =>
+          let broken := svc.invariants.filter (!·.holds s') |>.map (·.name)
+          (some s', Json.mkObj [("ok", Json.mkObj [("broken", toJson broken)])])
+        | none =>
+          -- A spec with choices that lists no candidates for this operation
+          -- cannot accept any answer to it: say so rather than "allows []".
+          let why := if svc.stepWith.isSome && svc.checkWith.isNone && (svc.candidates st op).isEmpty
+            then "the spec lists no candidate choices for this operation (Service.candidates), so \
+              its check accepts no answer"
+            else s!"no answer the spec allows; it allows {svc.allowedAnswers st op}"
+          (none, Json.mkObj [("rejected", toJson why)])
+  | _, _ => (none, protocolError "$observe needs out")
+
+/-- `{"$decode":<Op>}`: what the model makes of a request without running it:
+`{"ok":null}`, `{"error":"invalidInput"}` or a protocol error, as an operation
+would answer. For answers the spec does not fix, the tests decode with this and
+then observe the implementation's answer. -/
+def handleDecode (svc : Service) (j : Json) : Json :=
+  match svc.decodeOp j with
+  | .error r => r
+  | .ok _ => Json.mkObj [("ok", .null)]
 
 /-- One request. The state is `none` until the first reset. -/
 def handleLine (svc : Service) (hash : String) (st : Option svc.State) (line : String) :
@@ -60,8 +129,13 @@ def handleLine (svc : Service) (hash : String) (st : Option svc.State) (line : S
       match st with
       | none => (st, protocolError "send $reset before the first operation")
       | some s =>
-        let (s', r) := handleOp svc s j
-        (some (s'.getD s), r)
+        if (j.getObjVal? "$observe").isOk then
+          let (s', r) := handleObserve svc s j
+          (some (s'.getD s), r)
+        else if let .ok d := j.getObjVal? "$decode" then (st, handleDecode svc d)
+        else
+          let (s', r) := handleOp svc s j
+          (some (s'.getD s), r)
 
 def serve (svc : Service) (hash : String) : IO UInt32 := do
   let stdin ← IO.getStdin

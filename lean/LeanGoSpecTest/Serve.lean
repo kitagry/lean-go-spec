@@ -1,5 +1,6 @@
 import LeanGoSpecTest.Booking
 import LeanGoSpecTest.Shelf
+import LeanGoSpecTest.Pick
 import LeanGoSpec.Serve
 
 /-! The reference model CLI (`handleLine`), on the library's fixtures. -/
@@ -36,5 +37,37 @@ def replies (svc : Service) (lines : List String) : List String :=
 -- Rows a config makes are counted in the reset answer.
 #guard replies Shelf.service ["{\"$reset\":[2,3]}"] ==
   ["{\"ok\":{\"Shelf.Pick\":0,\"Shelf.Row\":2}}"]
+
+end ServeTest
+
+namespace ServeTest
+
+/-! `$observe` and `$decode`, on a service whose answer is not unique. -/
+
+-- Either showable item is a fine answer to `next`; a shown or hidden one is not.
+#guard (replies Pick.service [
+    "{\"$reset\":null}",
+    "{\"$tag\":\"add\",\"hidden\":false}",
+    "{\"$tag\":\"add\",\"hidden\":false}",
+    "{\"$tag\":\"add\",\"hidden\":true}",
+    "{\"$observe\":{\"$tag\":\"next\"},\"out\":{\"ok\":1}}",
+    "{\"$observe\":{\"$tag\":\"next\"},\"out\":{\"ok\":1}}",
+    "{\"$observe\":{\"$tag\":\"next\"},\"out\":{\"ok\":2}}",
+    "{\"$observe\":{\"$tag\":\"next\"},\"out\":{\"ok\":0}}",
+    "{\"$observe\":{\"$tag\":\"next\"},\"out\":{\"error\":\"empty\"}}"]).drop 4 ==
+  ["{\"ok\":{\"broken\":[]}}",
+   "{\"rejected\":\"no answer the spec allows; it allows [{\\\"ok\\\":0}]\"}",
+   "{\"rejected\":\"no answer the spec allows; it allows [{\\\"ok\\\":0}]\"}",
+   "{\"ok\":{\"broken\":[]}}",
+   "{\"ok\":{\"broken\":[]}}"]
+-- Decoding only: the state does not move.
+def decodeReplies : List String := (replies Pick.service [
+    "{\"$reset\":null}",
+    "{\"$decode\":{\"$tag\":\"add\",\"hidden\":true}}",
+    "{\"$decode\":{\"$tag\":\"add\"}}",
+    "{\"$tag\":\"get\",\"id\":0}"]).drop 1
+#guard decodeReplies[0]! == "{\"ok\":null}"
+#guard decodeReplies[1]!.startsWith "{\"protocolError\""
+#guard decodeReplies[2]! == "{\"error\":\"notFound\"}"
 
 end ServeTest

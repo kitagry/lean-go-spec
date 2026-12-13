@@ -10,7 +10,7 @@ import (
 	"github.com/kitagry/lean-go-spec/go/lgs"
 )
 
-const specHash = "13419234028011326966"
+const specHash = "7016911752911101721"
 
 // Model is Fixture.service served by its Lean reference model, as a fixture.Handler.
 // An error that is not the spec's means the model process misbehaved.

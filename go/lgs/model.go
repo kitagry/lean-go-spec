@@ -194,3 +194,35 @@ func CheckInvariants(t *rapid.T, sys *Model, obs any) {
 		t.Fatalf("invariants broken: %v\nobserved: %s", broken, b)
 	}
 }
+
+// Observe sends op and the Handler's answer (got, or the spec's error err) to
+// the model, for a spec that allows more than one answer. It fails t when the
+// spec allows no such answer, or when the state the answer leads to breaks an
+// invariant of the spec. The model then moves to that state.
+func Observe[E APIError](t *rapid.T, m *Model, op map[string]any, got any, err error) {
+	out := map[string]any{"ok": got}
+	if err != nil {
+		out = map[string]any{"error": *specError[E](t, err)}
+	}
+	observe(t, m, op, out)
+}
+
+func observe(t *rapid.T, m *Model, op map[string]any, out map[string]any) {
+	r := call(t, m, map[string]any{"$observe": op, "out": out})
+	answer := func() []byte {
+		b, _ := json.Marshal(out)
+		return b
+	}
+	if r.Rejected != nil {
+		t.Fatalf("%v: the spec does not allow the handler's answer %s: %s", op, answer(), *r.Rejected)
+	}
+	var accepted struct {
+		Broken []string `json:"broken"`
+	}
+	if err := json.Unmarshal(r.OK, &accepted); err != nil {
+		t.Fatalf("%v: decode the model's answer %s: %v", op, r.OK, err)
+	}
+	if len(accepted.Broken) > 0 {
+		t.Fatalf("%v: after the handler's answer %s, invariants broken: %v", op, answer(), accepted.Broken)
+	}
+}

@@ -64,6 +64,9 @@ type Reply struct {
 	OK            jsontext.Value `json:"ok"`
 	Error         *string        `json:"error"`
 	ProtocolError *string        `json:"protocolError"`
+	// Rejected is the model's answer to $observe when the spec does not allow
+	// the implementation's answer.
+	Rejected *string `json:"rejected"`
 }
 
 // Call sends one request and reads one reply. A protocol error is returned as an error.

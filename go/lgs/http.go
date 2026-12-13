@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -132,12 +133,40 @@ type httpAnswer struct {
 // the model does not predict (a caller's, which calls other services). It
 // returns the answer and whether it was ok.
 func CheckHTTP[T any](t *rapid.T, m *Model, tag string, body any, srv http.Handler, values bool) (T, bool) {
+	mode := httpDecodeOnly
+	if values {
+		mode = httpValues
+	}
+	return checkHTTP[T](t, m, tag, body, srv, mode)
+}
+
+// CheckHTTPObserve is CheckHTTP for a spec that allows more than one answer:
+// the model only decodes the request ($decode), and the HTTP layer's answer to
+// a request past decoding is then checked against the spec (as Observe does),
+// which moves the model to the state that answer leads to.
+func CheckHTTPObserve[T any](t *rapid.T, m *Model, tag string, body any, srv http.Handler) (T, bool) {
+	return checkHTTP[T](t, m, tag, body, srv, httpObserve)
+}
+
+type httpMode int
+
+const (
+	httpValues httpMode = iota
+	httpDecodeOnly
+	httpObserve
+)
+
+func checkHTTP[T any](t *rapid.T, m *Model, tag string, body any, srv http.Handler, mode httpMode) (T, bool) {
 	var zero T
 	op := map[string]any{"$tag": tag}
 	if obj, ok := body.(map[string]any); ok {
 		maps.Copy(op, obj)
 	}
-	want, err := m.p.CallRaw(op)
+	var req any = op
+	if mode == httpObserve {
+		req = map[string]any{"$decode": op}
+	}
+	want, err := m.p.CallRaw(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,9 +197,33 @@ func CheckHTTP[T any](t *rapid.T, m *Model, tag string, body any, srv http.Handl
 			fail("the model answers invalidInput")
 		}
 		return zero, false
-	case got.ProtocolError != nil || (got.Error != nil && *got.Error == "invalidInput"):
+	case got.ProtocolError != nil:
 		fail("the model takes it")
-	case !values:
+	case mode == httpObserve:
+		// The model only decoded the request, so an invalidInput here is the
+		// Handler's answer past decoding, which the spec's check decides on.
+		out, status := map[string]any{"ok": got.OK}, http.StatusOK
+		if got.Error != nil {
+			out, status = map[string]any{"error": *got.Error}, http.StatusUnprocessableEntity
+			if *got.Error == "invalidInput" {
+				status = http.StatusBadRequest
+			}
+		}
+		if rec.Code != status {
+			fail(fmt.Sprintf("the answer is %d", status))
+		}
+		observe(t, m, op, out)
+		if got.Error != nil {
+			return zero, false
+		}
+		var v T
+		if err := json.Unmarshal(got.OK, &v); err != nil {
+			fail("decode the answer: " + err.Error())
+		}
+		return v, true
+	case got.Error != nil && *got.Error == "invalidInput":
+		fail("the model takes it")
+	case mode == httpDecodeOnly:
 		if got.Error != nil || rec.Code != http.StatusOK {
 			return zero, false
 		}

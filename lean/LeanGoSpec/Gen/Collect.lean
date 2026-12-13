@@ -324,6 +324,9 @@ structure ServiceInfo where
   /-- The Go types of `collectServiceExpr`'s `extra`. -/
   extras : Array GoTy := #[]
   warnings : Array String := #[]
+  /-- The spec allows more than one answer (choices, or a check by hand): the
+  tests check the Handler's answers instead of comparing them. -/
+  checked : Bool := false
   deriving Inhabited
 
 def stringLit (e : Expr) : MetaM String := do
@@ -397,7 +400,9 @@ def collectServiceExpr (svc : Expr) (decl : Name) (external : List (NameSet × S
     checkNames (← get)
     return (config, ops, errGo.render, extras)
   let ((config, ops, error, extras), collected) ← go.run { external }
-  return { decl, name, config, ops, error, collected, extras, warnings := readWarnings ops }
+  let isSome (f : Name) := return (← field f).isAppOf ``Option.some
+  let checked := (← isSome ``Service.stepWith) || (← isSome ``Service.checkWith)
+  return { decl, name, config, ops, error, collected, extras, warnings := readWarnings ops, checked }
 where
   /-- Rule 4: every referenced row type should have an operation that reads a row. -/
   readWarnings (ops : Array GoOp) : Array String := Id.run do

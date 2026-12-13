@@ -1,5 +1,5 @@
 name = "lean-go-spec"
-defaultTargets = ["LeanGoSpec", "LeanGoSpecTest", "lean-go-spec", "fixture-model"]
+defaultTargets = ["LeanGoSpec", "LeanGoSpecTest", "lean-go-spec", "fixture-model", "pick-model"]
 
 [[require]]
 name = "plausible"
@@ -22,3 +22,7 @@ supportInterpreter = true
 [[lean_exe]]
 name = "fixture-model"
 root = "LeanGoSpecTest.FixtureMain"
+
+[[lean_exe]]
+name = "pick-model"
+root = "LeanGoSpecTest.PickMain"

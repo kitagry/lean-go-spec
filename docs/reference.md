@@ -148,6 +148,8 @@ JSON Lines on stdin and stdout:
 | `{"$hello":{}}` | `{"ok":{"specHash":"..."}}` |
 | `{"$reset":<Config>}` | `{"ok":{"<row type>":<rows>,...}}`: the rows the config made |
 | an operation | `{"ok":<Resp>}` or `{"error":"<Error>"}` |
+| `{"$decode":<Op>}` | what the operation would answer to decoding (`{"ok":null}`, `invalidInput` or a protocol error), without running it |
+| `{"$observe":<Op>,"out":{"ok":<Resp>}}` (or `"out":{"error":"<Error>"}`) | `{"ok":{"broken":[...]}}` when the spec allows the answer (the state moves to the one it leads to; the invariants it breaks), else `{"rejected":"..."}` |
 | anything malformed | `{"protocolError":"..."}` |
 
 `spec_hash% M` hashes the compiled modules of `M`'s lake package that `M`
@@ -277,7 +279,7 @@ The names a rename touches, all of them:
 | The lake packages | `lean/lakefile.toml` (`name`, the `lean-go-spec` executable), `examples/lakefile.toml` (`name`, `require`); the `lake-manifest.json` beside each, which `lake update` rewrites |
 | The Go module | `go/go.mod`, `examples/go.mod` (`require`, `replace`), the import paths in the examples' hand-written Go files, the package doc of `go/lgs/proc.go` |
 | The Lean library | the `LeanGoSpec` directory and module names, `import LeanGoSpec...` in specs |
-| The codegen command | `examples/gen.sh`, `go/internal/fixture/gen.go`, the doc comment of `lean/LeanGoSpecGen.lean` |
+| The codegen command | `examples/gen.sh`, `go/internal/fixture/gen.go`, `go/internal/pick/gen.go`, the doc comment of `lean/LeanGoSpecGen.lean` |
 | Generated Go files (`*_gen.go`, `*_gen_test.go`) | none to edit: `go generate` rewrites them from `Names.lean` |
 | Documents | `README.md`, `CONTRIBUTING.md`, `docs/tutorial.md`, this file. `docs/notes-ja/` is a record and keeps the old names |
 
