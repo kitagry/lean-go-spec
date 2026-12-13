@@ -100,11 +100,16 @@ B4 の後、public にしてよいかを人間に確かめて止まる (public �
 
 Phase 1・2 は見積もりより短く終わった (Phase 2 は 2〜4 時間の見込みに約 55 分)。B は文書とチュートリアルのなぞりが多く、LLM でも短くなりにくいと見る。
 
-## 4. 人間に聞きたいこと
-名前・ライセンス・public の時期は決まった (冒頭)。残りは B の中身の判断:
-- **Q1. HTTP のステータスの対応をどうするか。** 推奨: 形の崩れと `invalidInput` は 400、それ以外の仕様のエラーは 422 にまとめ、本体は 3 分類の JSON (仕様のエラーの名前は本体で区別する)。代案: 仕様にエラーごとのステータスを宣言させる (DSL の変更が要る)
-- **Q2. 知らないキーを両側で拒んでよいか。** 推奨は「拒む」(打ち間違いのキーが黙って無視されない)。Lean の `deriving Api` の decode も変わるので、参照モデルの CLI も知らないキーで `protocolError` を返すようになる
-- **Q3. 日本語の実験レポートは `docs/notes-ja/` に移して残す形でよいか。** (推奨)。代案は main から消して tag にだけ残す
-- **Q4. CI は public にする前 (private のうち) から GitHub Actions で回すか。** 回すなら phase2 ブランチ (か main) の push が要る。回さないなら、B4 はローカルの `scripts/ci.sh` と actionlint までで止める
-- **Q5. 例のディレクトリは小文字、Lean のモジュールは大文字 (`srcDir` で分ける) でよいか。** (推奨)。代案は Lean のモジュールも小文字 (`reservation.Spec`)。Lean の慣習 (モジュールは大文字始まり) から外れる
-- **Q6. Go の module の位置は今の `go/` (import path `.../lean-go-spec/go/lgs`) のままでよいか。** (推奨: 名前を変えるときに一緒に考え直す)。代案は repo の root に go.mod を置く (`.../lean-go-spec/lgs` と短くなるが、root に Go のファイルが増える)
+## 4. 決定事項 (2026-12-13、人間が承認)
+名前・ライセンス・public の時期は冒頭のとおり。Q1〜Q6 はすべて推奨どおりに決まった。
+
+| # | 問い | 決定 |
+|---|---|---|
+| Q1 | HTTP のステータス | 形の崩れと `invalidInput` は 400、それ以外の仕様のエラーは 422。本体は 3 分類の JSON |
+| Q2 | 知らないキー | Lean と Go の両側で拒む |
+| Q3 | 日本語の実験レポート | `docs/notes-ja/` に移して残す |
+| Q4 | CI | private のうちから GitHub Actions で回す。phase2 ブランチの push は B4 で必要になったら可。push の前に毎回、秘密・生成物 (`.lake/`・`.olean`)・200KB 超の blob が無いこと、commit message にセッションのリンクや trailer が無いことを確かめる。force push はしない。`.lake` をキャッシュし、走らせるのは push と PR だけ |
+| Q5 | 大文字・小文字 | 例のディレクトリは小文字、Lean のモジュールは大文字 (`srcDir` で分ける) |
+| Q6 | Go の module の位置 | 今の `go/` のまま |
+
+ほか: repo の visibility は変えない。B1〜B4 は止まらず続けて進め、節目ごとに報告する。最後に `docs/notes-ja/` に B のレポートを置く。
