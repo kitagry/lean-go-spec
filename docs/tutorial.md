@@ -67,6 +67,11 @@ and `rev`.)
 starts with); a booking takes 1 to 4 seats; a booking can be cancelled. The
 invariant: the free seats and the booked ones add up to the capacity.
 
+The file has, in order: the types the API uses, the state, the errors, the
+operations (`Op`) and their results (`Op.Resp`), how each operation changes
+the state (`step`), the invariant (`seatsAddUp`), and the service that ties
+them together.
+
 ```lean
 import LeanGoSpec
 
@@ -159,8 +164,8 @@ end Tickets
 The marks:
 
 - `deriving Api` on every type the API mentions. A structure with `Prop` fields
-  is an *entity*: its rules become checks in Go (`NewSeats`) and in the JSON
-  decoding of both sides.
+  (rules, like `pos : 1 ≤ val` in `Seats`) is an *entity*: its rules become
+  checks in Go (`NewSeats`) and in the JSON decoding of both Lean and Go.
 - `Table Booking` holds the rows; `Ref Booking` points at one. Ids are positions,
   numbered from 0.
 - `Op.Resp` gives each operation its result type. `Unit` becomes a Go method that
@@ -171,7 +176,8 @@ The marks:
 
 ## 3. Hunt for holes
 
-`tickets/Tickets/Hunt.lean`:
+`#hunt` runs random sequences of operations on the spec and looks for one that
+breaks an invariant. `tickets/Tickets/Hunt.lean`:
 
 ```lean
 import Tickets
@@ -190,8 +196,9 @@ info: tickets/Tickets/Hunt.lean:5:0: seatsAddUp breaks after 3 operation(s)
   cancel id=0
 ```
 
-Cancelling twice gives the seats back twice. Fix the spec: a cancelled booking
-stays as it is.
+Cancelling twice gives the seats back twice. Fix `step` in
+`tickets/Tickets.lean`: cancelling a booking that is already cancelled succeeds
+and changes nothing.
 
 ```lean
   | .cancel id => do
@@ -208,8 +215,9 @@ info: tickets/Tickets/Hunt.lean:5:0: no invariant broke in 1000 scenarios
 
 ## 4. The reference model
 
-`tickets/Tickets/Main.lean` serves the spec over stdin/stdout. The generated Go
-tests start it and send it the same operations as your implementation.
+The reference model is the spec run as a command. `tickets/Tickets/Main.lean`
+serves it over stdin/stdout. The generated Go tests start it, send it the same
+operations as your implementation, and compare the two results.
 
 ```lean
 import Tickets
@@ -218,12 +226,15 @@ import LeanGoSpec.Serve
 def main : IO UInt32 := LeanGoSpec.serve Tickets.service (spec_hash% Tickets)
 ```
 
-`spec_hash%` records which version of the spec the command was built from; the
-generated tests stop with "run `go generate`" when the two differ.
+`spec_hash%` records which version of the spec the command was built from. When
+it differs from the version the Go code was generated from, the generated tests
+stop with "... was built from another version of the spec than the generated Go
+code; run `go generate`".
 
 ## 5. Generate the Go code
 
-`go.mod`:
+The codegen writes the Go types, the `Handler` interface and the tests from the
+spec. Set up the Go module first. `go.mod`:
 
 ```
 module example.com/tickets
@@ -231,8 +242,9 @@ module example.com/tickets
 go 1.27.3
 ```
 
-`go mod tidy`, after generating, adds the library the generated tests use
-(`github.com/kitagry/lean-go-spec/go`) and rapid. (With a local clone, add
+The generated tests use the library `github.com/kitagry/lean-go-spec/go` and
+[rapid](https://github.com/flyingmutant/rapid), a property-based testing
+library; `go mod tidy`, after generating, adds both. (With a local clone, add
 `require github.com/kitagry/lean-go-spec/go v0.0.0` and
 `replace github.com/kitagry/lean-go-spec/go => ../lean-go-spec/go`.)
 
@@ -271,7 +283,8 @@ its rules), `BookingID`, `Status`, `BookingView` and `APIError` (`ErrSoldOut`, .
 
 ## 6. Implement it
 
-`tickets/memory.go`:
+Write an implementation of `Handler` that keeps everything in memory, and run
+the generated tests on it. `tickets/memory.go`:
 
 ```go
 package tickets
@@ -327,7 +340,8 @@ func (m *Memory) Get(_ context.Context, id BookingID) (BookingView, error) {
 }
 ```
 
-`tickets/handler_test.go` hands it to the generated tests:
+The generated tests call `newTestHandler` to get a fresh implementation for each
+case. Define it in `tickets/handler_test.go`:
 
 ```go
 package tickets
@@ -342,7 +356,8 @@ ok  	example.com/tickets/tickets	0.162s
 
 ## 7. Catch a bug
 
-Make `Book` refuse a booking that takes exactly the free seats:
+Put a bug in on purpose, to see the tests catch it. Make `Book` refuse a
+booking that takes exactly the free seats:
 
 ```go
 	if seats.Val() >= m.free {
@@ -359,9 +374,12 @@ $ go test -run TestSpec ./tickets/
 ```
 
 The counterexample is shrunk: a capacity of 2 and one booking of 2 seats.
-`TestHTTP` finds it too, through the HTTP layer.
+`TestHTTP` finds it too, through the HTTP layer. Put `>` back before going on.
 
 ## 8. Serve it over HTTP
+
+The generated `NewHTTPHandler` wraps a `Handler` as an HTTP server. Start one
+and try it with `curl`:
 
 ```go
 capacity, err := tickets.NewCapacity(10)
@@ -397,8 +415,9 @@ random, and the tests cannot compare its answer with one expected answer. The
 spec lists the answers it allows instead, and the tests check the
 implementation's answer against them.
 
-Add to `tickets/Tickets.lean` the winners to the state, the operation, and the
-bookings a draw may pick:
+Update `tickets/Tickets.lean`: add the winners (`winners`) to `State`, the
+operation `draw` to `Op` and `Op.Resp`, and `drawable`, the bookings a draw may
+pick:
 
 ```lean
 structure State where
@@ -427,9 +446,10 @@ def drawable (s : State) : List (Ref Booking) :=
 ```
 
 Add a case to `step`: it still gives one answer (the first drawable booking).
-Then `stepWith` gives every answer the spec allows:
-the choice `some id` wins with `id`, the choice `none` answers `notFound` when
-there is no booking to draw, and a choice the spec does not allow gives `none`.
+Then `stepWith` gives every answer the spec allows. Given the `Choice` `some id`,
+`id` wins; given the `Choice` `none`, `draw` answers `notFound` when there is no
+booking to draw. For a `Choice` the spec does not allow, `stepWith` itself
+returns `none`.
 
 ```lean
   | .draw => do
@@ -452,7 +472,7 @@ def stepWith (s : State) : (op : Op) → op.Choice → Option (Except ApiError (
   | .get id, () => some (step s (.get id))
 ```
 
-A new invariant, and the service:
+Add the invariant `winOnce` and update `service`:
 
 ```lean
 /-- No booking wins twice. -/
@@ -485,7 +505,7 @@ def service : Service where
   trying them.
 - `reveal` reads the choice back from an answer: the winner is the answer.
 
-The hunt now draws the choices too:
+The hunt now draws each operation's `Choice` too, not only the operations:
 
 ```
 $ lake build Tickets.Hunt
@@ -504,7 +524,9 @@ again.
     (s.bookings.find id).any (·.status = .booked) && !s.winners.contains id
 ```
 
-Add `#check_spec Tickets.service` to `tickets/Tickets/Hunt.lean`:
+The tests will check an implementation's answer with `candidates` and `reveal`.
+`#check_spec` tells whether that check is proved to agree with the spec
+(`stepWith`). Add `#check_spec Tickets.service` to `tickets/Tickets/Hunt.lean`:
 
 ```
 $ lake build Tickets.Hunt
@@ -525,8 +547,23 @@ wrote tickets/types_gen.go
 ```
 
 The `Handler` gets `Draw(ctx context.Context) (BookingID, error)`. Implement it
-at random, in `tickets/memory.go` (with `won map[BookingID]bool` in `Memory`,
-made in `NewMemory`, and `math/rand/v2` imported):
+at random in `tickets/memory.go`. Import `math/rand/v2`, add the winners to
+`Memory`, and make the map in `NewMemory` (writing to a nil map panics):
+
+```go
+type Memory struct {
+	mu       sync.Mutex
+	free     uint32
+	bookings []BookingView
+	won      map[BookingID]bool
+}
+
+func NewMemory(c Capacity) *Memory {
+	return &Memory{free: c.Val(), won: map[BookingID]bool{}}
+}
+```
+
+Then `Draw`:
 
 ```go
 // Draw picks a winner at random among the booked bookings that have not won.
@@ -715,8 +752,9 @@ ok  	example.com/tickets/tickets	0.551s
 
 `TestServer` runs `TestSpec`'s operations through the routes. `TestServerRequests`
 sends requests, some broken on purpose, and checks the server answers 400
-exactly when the model rejects the request. Forget the `ErrSoldOut` case in
-`writeError`, a bug `TestSpec` cannot see:
+exactly when the model rejects the request.
+
+Now forget the `ErrSoldOut` case in `writeError`, a bug `TestSpec` cannot see:
 
 ```
 $ go test -run 'TestServer$' ./tickets/

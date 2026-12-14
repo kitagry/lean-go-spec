@@ -2,9 +2,9 @@
 
 > この文書は [英語版](../tutorial.md) の翻訳です。英語版が正で、内容がずれている場合は英語版に従ってください。
 
-空のディレクトリから小さなサービスを作ります。Lean で仕様を書き、仕様の穴を hunt で探し、Go のコードを生成して、生成されたテストが確かめる実装を書きます。続けて、答えを実装に任せる操作と、独自のルートを持つサーバーに対するテストを扱います。所要時間は 30 分ほどです。
+空のディレクトリから小さなサービスを作ります。Lean で仕様を書き、仕様の穴を hunt で探し、Go のコードを生成して実装を書き、生成されたテストでその実装を確かめます。続けて、どの結果を返すかを実装に任せる操作と、独自のルートを持つサーバーのテストを扱います。所要時間は 30 分ほどです。
 
-[elan](https://github.com/leanprover/elan) (プロジェクトが指定する Lean のバージョンを入れてくれます) と Go 1.27 が必要です。
+[elan](https://github.com/leanprover/elan) (プロジェクトが指定するバージョンの Lean を入れるツール) と Go 1.27 が必要です。
 
 ## 1. プロジェクト
 
@@ -56,7 +56,9 @@ root = "Tickets.Main"
 
 ## 2. 仕様
 
-`tickets/Tickets.lean` です。会場には定員があります (新しいサービスが最初に受け取る config です)。1 件の予約は 1〜4 席を取り、予約は取り消せます。不変条件は「空席と予約済みの席を足すと定員になる」です。
+`tickets/Tickets.lean` に仕様を書きます。会場には定員があり、サービスは起動時の config として定員を受け取ります。1 件の予約で 1〜4 席を確保でき、予約は取り消せます。invariant (不変条件) は「空席数と予約済みの席数の合計が定員に等しい」です。
+
+ファイルは、API が使う型、状態、エラー、操作 (`Op`) とその結果の型 (`Op.Resp`)、各操作で状態がどう変わるか (`step`)、invariant (`seatsAddUp`)、それらをまとめるサービスの順に並んでいます。
 
 ```lean
 import LeanGoSpec
@@ -147,17 +149,17 @@ def service : Service where
 end Tickets
 ```
 
-要点:
+ポイント:
 
-- API に出てくる型にはすべて `deriving Api` を付けます。`Prop` のフィールドを持つ structure は *エンティティ* になり、その規則は Go の検査 (`NewSeats`) と、両側の JSON のデコードでの検査になります。
-- `Table Booking` が行を持ち、`Ref Booking` がその 1 行を指します。id は位置で、0 から数えます。
-- `Op.Resp` で操作ごとの結果の型を決めます。`Unit` は `error` だけを返す Go のメソッドになります。
-- エラーの型には `invalidInput` の constructor が必要です。エンティティの規則を破る引数への答えになります。
-- `@[api_service]` は codegen の対象となるサービスの印です。状態 (State) が Go に出ることはありません。
+- API に出てくる型にはすべて `deriving Api` を付けます。`Seats` の `pos : 1 ≤ val` のように制約 (`Prop`) をフィールドに持つ structure は *entity* になります。その制約は Go のコンストラクタ (`NewSeats`) と、Lean と Go の両方の JSON デコードでのチェックになります。
+- `Table Booking` が予約の行を保持し、`Ref Booking` がその 1 行を指します。ID は行の位置で、0 から始まります。
+- `Op.Resp` で操作ごとの返り値の型を決めます。`Unit` の操作は、`error` だけを返す Go のメソッドになります。
+- エラーの型には `invalidInput` が必要です。entity の制約を破る引数を受け取ったときに返すエラーです。
+- `@[api_service]` は codegen の対象となるサービスに付ける印です。状態 (`State`) は Lean の中だけで使われ、Go のコードには現れません。
 
 ## 3. 穴を探す
 
-`tickets/Tickets/Hunt.lean`:
+書いた仕様に invariant を破る抜け道がないかを、`#hunt` がランダムな操作列を試して探します。`tickets/Tickets/Hunt.lean`:
 
 ```lean
 import Tickets
@@ -176,7 +178,7 @@ info: tickets/Tickets/Hunt.lean:5:0: seatsAddUp breaks after 3 operation(s)
   cancel id=0
 ```
 
-2 回取り消すと、席が 2 回戻ってしまいます。仕様を直し、取り消し済みの予約はそのままにします。
+2 回取り消すと、席が 2 回戻ってしまいます。`tickets/Tickets.lean` の `step` を直し、すでに取り消した予約の取り消しは、状態を変えずに成功するようにします。
 
 ```lean
   | .cancel id => do
@@ -193,7 +195,7 @@ info: tickets/Tickets/Hunt.lean:5:0: no invariant broke in 1000 scenarios
 
 ## 4. 参照モデル
 
-`tickets/Tickets/Main.lean` は、仕様を標準入出力で動かします。生成された Go のテストはこれを起動し、実装に送るのと同じ操作を送ります。
+参照モデルは、仕様をそのままコマンドとして動かしたものです。`tickets/Tickets/Main.lean` が、標準入出力で仕様を動かします。生成された Go のテストは参照モデルを起動し、実装に送るのと同じ操作を送って、両者の結果を比べます。
 
 ```lean
 import Tickets
@@ -202,11 +204,11 @@ import LeanGoSpec.Serve
 def main : IO UInt32 := LeanGoSpec.serve Tickets.service (spec_hash% Tickets)
 ```
 
-`spec_hash%` は、コマンドがどの版の仕様からビルドされたかを記録します。生成したコードと版が食い違うと、生成されたテストは「`go generate` を実行してください」という旨で止まります。
+`spec_hash%` は、コマンドがどの版の仕様からビルドされたかを記録します。Go のコードを生成したときの仕様と版が違うと、生成されたテストは「... was built from another version of the spec than the generated Go code; run `go generate`」というメッセージで止まります。
 
 ## 5. Go のコードを生成する
 
-`go.mod`:
+codegen は仕様から Go の型、`Handler` interface、テストを生成します。まず Go のモジュールを用意します。`go.mod`:
 
 ```
 module example.com/tickets
@@ -214,7 +216,7 @@ module example.com/tickets
 go 1.27.3
 ```
 
-生成のあとに `go mod tidy` を実行すると、生成されたテストが使うライブラリ (`github.com/kitagry/lean-go-spec/go`) と rapid が追加されます。(ローカルに clone したものを使う場合は、`require github.com/kitagry/lean-go-spec/go v0.0.0` と `replace github.com/kitagry/lean-go-spec/go => ../lean-go-spec/go` を追加します。)
+生成されたテストは、ライブラリ `github.com/kitagry/lean-go-spec/go` と、property-based testing のライブラリ [rapid](https://github.com/flyingmutant/rapid) を使います。生成のあとに `go mod tidy` を実行すると、両方が追加されます。(ローカルに clone したものを使う場合は、`require github.com/kitagry/lean-go-spec/go v0.0.0` と `replace github.com/kitagry/lean-go-spec/go => ../lean-go-spec/go` を追加します。)
 
 `tickets/gen.go`:
 
@@ -246,11 +248,11 @@ type Handler interface {
 }
 ```
 
-`types_gen.go` には `Seats` (`NewSeats` でしか作れないので、`Seats` はいつも規則を満たします)、`BookingID`、`Status`、`BookingView`、`APIError` (`ErrSoldOut` など) があります。
+`types_gen.go` には `Seats`、`BookingID`、`Status`、`BookingView`、`APIError` (`ErrSoldOut` など) があります。`Seats` は `NewSeats` でしか作れないので、`Seats` の値は必ず制約を満たします。
 
 ## 6. 実装する
 
-`tickets/memory.go`:
+生成された `Handler` interface を満たす、メモリ上の実装を書き、生成されたテストを実行します。`tickets/memory.go`:
 
 ```go
 package tickets
@@ -306,7 +308,7 @@ func (m *Memory) Get(_ context.Context, id BookingID) (BookingView, error) {
 }
 ```
 
-`tickets/handler_test.go` で、実装を生成されたテストに渡します:
+生成されたテストは、ケースごとに `newTestHandler` を呼んで新しい実装を受け取ります。`tickets/handler_test.go` に定義します:
 
 ```go
 package tickets
@@ -321,7 +323,7 @@ ok  	example.com/tickets/tickets	0.162s
 
 ## 7. バグを見つける
 
-`Book` が、空席とちょうど同じ数の席を取る予約を断るようにしてみます:
+テストがバグを見つけることを確かめるため、わざとバグを入れます。`Book` が、空席とちょうど同じ数の席を取る予約を断るようにします:
 
 ```go
 	if seats.Val() >= m.free {
@@ -337,9 +339,11 @@ $ go test -run TestSpec ./tickets/
     spec_gen_test.go:71: [rapid] draw seats.val: 0x2
 ```
 
-反例は縮められて、定員 2 と 2 席の予約 1 件になっています。`TestHTTP` も、HTTP 層を通して同じバグを見つけます。
+反例は最小まで縮められ (shrink)、定員 2 で 2 席を予約する操作 1 つだけになっています。`TestHTTP` も、HTTP 層を通して同じバグを見つけます。先に進む前に `>` に戻してください。
 
-## 8. HTTP で提供する
+## 8. HTTP で公開する
+
+生成された `NewHTTPHandler` で `Handler` を包むと、HTTP サーバーとして公開できます。起動して `curl` で確かめます:
 
 ```go
 capacity, err := tickets.NewCapacity(10)
@@ -364,13 +368,13 @@ $ curl -s -i -X POST localhost:8080/book -d '{"seats":4}' | head -1
 HTTP/1.1 422 Unprocessable Entity
 ```
 
-各操作は `POST /<operation>` で、引数を JSON のオブジェクトで送ります。状態コードは [リファレンス](../reference.md#http) にあります。
+各操作は `POST /<operation>` で、引数を JSON のオブジェクトとして送ります。HTTP ステータスコードは [リファレンス](../reference.md#http) にあります。
 
-## 9. 選択を実装に任せる
+## 9. どの結果を返すかを実装に任せる
 
-抽選を考えます。`draw` は予約の中から当選者を 1 件選びますが、どれを選ぶかを仕様は決めません。予約済みならどれが当たってもよいので、実装は乱数で選んで構いません。そのため、テストは実装の答えを決まった 1 つの答えと比べられません。代わりに仕様が許す答えを並べ、テストは実装の答えがその中にあるかを確かめます。
+抽選を例にします。`draw` は予約の中から当選者を 1 件選びますが、どれを選ぶかを仕様は決めません。予約済みならどれが当選してもよいので、実装は乱数で選べます。そのため、テストでは実装の返り値を 1 つの期待値と比べられません。代わりに仕様が許容する結果を列挙し、実装の返り値がその中に含まれるかを確かめます。
 
-`tickets/Tickets.lean` に、状態の当選者、操作、抽選で選べる予約を追加します:
+`tickets/Tickets.lean` を更新し、`State` に当選者のリスト (`winners`)、`Op` と `Op.Resp` に抽選の操作 (`draw`)、抽選できる予約を求める関数 `drawable` を追加します:
 
 ```lean
 structure State where
@@ -398,7 +402,7 @@ def drawable (s : State) : List (Ref Booking) :=
     (s.bookings.find id).any (·.status = .booked)
 ```
 
-`step` にも case を追加します。`step` は相変わらず答えを 1 つ (抽選で選べる最初の予約) だけ返します。そのうえで `stepWith` が、仕様が許す答えをすべて与えます。選択 `some id` は `id` を当選にし、選択 `none` は抽選できる予約がないときに `notFound` を答えます。仕様が許さない選択には `none` を返します。
+`step` にも case を追加します。`step` はこれまでどおり結果を 1 つ (抽選できる最初の予約) だけ返します。そのうえで、`stepWith` が仕様の許容する結果をすべて与えます。引数の `Choice` が `some id` なら `id` を当選させ、`none` なら抽選できる予約がない場合に限って `notFound` エラーを返します。仕様が許さない `Choice` が渡された場合は、`stepWith` 自体が返り値として `none` を返します。
 
 ```lean
   | .draw => do
@@ -421,7 +425,7 @@ def stepWith (s : State) : (op : Op) → op.Choice → Option (Except ApiError (
   | .get id, () => some (step s (.get id))
 ```
 
-新しい不変条件と、サービス:
+新しい invariant `winOnce` を追加し、`service` の定義を更新します:
 
 ```lean
 /-- No booking wins twice. -/
@@ -450,10 +454,10 @@ def service : Service where
   invariants := [inv "seatsAddUp" seatsAddUp, inv "winOnce" winOnce]
 ```
 
-- `candidates` は、ある状態で試す選択を並べます。テストはそれらを試して答えを確かめます。
-- `reveal` は答えから選択を読み戻します。当選者は答えそのものです。
+- `candidates` は、ある状態で試す `Choice` の一覧を返します。テストはそれらを順に試して、実装の返り値を確かめます。
+- `reveal` は、実装の返り値から `Choice` を逆に求めます。`draw` では返り値の予約 ID がそのまま当選者です。
 
-hunt は選択も引くようになります:
+これで hunt は操作だけでなく、各操作の `Choice` もランダムに生成して試します:
 
 ```
 $ lake build Tickets.Hunt
@@ -465,13 +469,13 @@ info: tickets/Tickets/Hunt.lean:5:0: winOnce breaks after 4 operation(s)
   draw [choice 0]
 ```
 
-同じ予約が 2 回当たってしまいます。`drawable` を直し、一度当たった予約はもう選ばないようにします。
+同じ予約が 2 回当選してしまいます。`drawable` を直し、一度当選した予約は選ばないようにします。
 
 ```lean
     (s.bookings.find id).any (·.status = .booked) && !s.winners.contains id
 ```
 
-`tickets/Tickets/Hunt.lean` に `#check_spec Tickets.service` を追加します:
+テストは `candidates` と `reveal` を使って実装の返り値を確かめます。この判定が仕様 (`stepWith`) と一致すると証明されているかを、`#check_spec` で確かめられます。`tickets/Tickets/Hunt.lean` に `#check_spec Tickets.service` を追加します:
 
 ```
 $ lake build Tickets.Hunt
@@ -479,7 +483,7 @@ info: tickets/Tickets/Hunt.lean:5:0: no invariant broke in 1000 scenarios
 info: tickets/Tickets/Hunt.lean:6:0: Tickets.service: checked by the library (reveal, then the candidates); not proved to agree with the spec
 ```
 
-候補が許される結果をすべて覆っていれば、ライブラリの判定は `stepWith` が許す答えをちょうど受け入れます。それを証明するのが `@[check_iff]` を付けた定理です (ほとんどは `Service.checkBuiltin_iff` が済ませてくれます)。証明は任意で、ない間は codegen が警告を出します。
+`candidates` が許容される結果をすべて網羅していれば、ライブラリの判定は `stepWith` が許容する結果だけを過不足なく受け入れます。これを証明するのが `@[check_iff]` を付けた定理です (証明の大部分は `Service.checkBuiltin_iff` が担います)。証明は任意で、証明がない間は codegen が警告を出します。
 
 ```
 $ go generate ./...
@@ -488,7 +492,22 @@ wrote tickets/types_gen.go
 ...
 ```
 
-`Handler` に `Draw(ctx context.Context) (BookingID, error)` が加わります。`tickets/memory.go` に乱数で実装します (`Memory` に `won map[BookingID]bool` を持たせて `NewMemory` で作り、`math/rand/v2` を import します):
+`Handler` に `Draw(ctx context.Context) (BookingID, error)` が加わります。`tickets/memory.go` に、乱数で選ぶ実装を書きます。`math/rand/v2` を import し、`Memory` に当選者を持たせ、`NewMemory` で map を作ります (nil の map に書き込むと panic します):
+
+```go
+type Memory struct {
+	mu       sync.Mutex
+	free     uint32
+	bookings []BookingView
+	won      map[BookingID]bool
+}
+
+func NewMemory(c Capacity) *Memory {
+	return &Memory{free: c.Val(), won: map[BookingID]bool{}}
+}
+```
+
+続けて `Draw`:
 
 ```go
 // Draw picks a winner at random among the booked bookings that have not won.
@@ -515,7 +534,7 @@ $ go test ./...
 ok  	example.com/tickets/tickets	0.203s
 ```
 
-テストは答えをそれぞれ参照モデルに送ります。参照モデルは答えを仕様と照らし合わせ、その答えが導く状態に進みます。`!m.won[b.ID]` を書き忘れると、同じ予約が 2 回当たります:
+テストは実装の返り値を 1 つずつ参照モデルに送ります。参照モデルは返り値を仕様と照らし合わせ、その結果に対応する状態に進みます。`!m.won[b.ID]` を書き忘れると、同じ予約が 2 回当選します:
 
 ```
 $ go test -run TestSpec ./tickets/
@@ -531,7 +550,7 @@ $ go test -run TestSpec ./tickets/
 
 ## 10. 独自のルートを持つサーバーをテストする
 
-サービスがすでに独自の HTTP API を持っていて、ルート・状態コード・id が `NewHTTPHandler` と違うことがあります。そのルートを仕様の横に宣言すると、テストはそのルートを通して本物のサーバーを動かします。`tickets/Tickets.lean` の `end Tickets` の前に書きます:
+既存のサービスには、ルート・HTTP ステータスコード・ID の形が `NewHTTPHandler` と異なる、独自の HTTP API があることがあります。そのルートを仕様と同じファイルに宣言すると、テストはそのルートを通して実際のサーバーにリクエストを送ります。`tickets/Tickets.lean` の `end Tickets` の前に書きます:
 
 ```lean
 /-- The same API as a REST service of its own: ids from 1, a booking answered
@@ -549,9 +568,9 @@ def routes : Routes where
   lenient := true
 ```
 
-パスの中の `{id}` は引数 `id` で、ほかの引数は JSON の本文になります。`idBase := 1` はサーバーの id が 1 から数えることを、`lenient := true` は知らないキーを無視することを表します。
+パスの中の `{id}` は引数 `id` に対応し、ほかの引数は JSON のリクエストボディになります。`idBase := 1` はサーバーの ID が 1 から始まることを、`lenient := true` はサーバーが未知のキーを無視することを表します。
 
-`tickets/server.go` が、そういうサーバーです:
+このルートに従うサーバーを `tickets/server.go` に書きます:
 
 ```go
 package tickets
@@ -639,7 +658,7 @@ func writeError(w http.ResponseWriter, err error) {
 }
 ```
 
-`tickets/server_test.go` で、ケースごとに新しいサーバーを立てます:
+`tickets/server_test.go` で、テストケースごとに新しいサーバーを起動します:
 
 ```go
 package tickets
@@ -668,7 +687,9 @@ $ go test -v -run 'TestServer' ./tickets/
 ok  	example.com/tickets/tickets	0.551s
 ```
 
-`TestServer` は `TestSpec` と同じ操作を、ルートを通して行います。`TestServerRequests` は、わざと壊したものを混ぜたリクエストを送り、モデルがリクエストを拒むときに限ってサーバーが 400 を返すことを確かめます。`writeError` の `ErrSoldOut` の case を書き忘れてみます。これは `TestSpec` では見えないバグです:
+`TestServer` は `TestSpec` と同じ操作を、ルートを通して実行します。`TestServerRequests` は、一部をわざと壊したリクエストを送り、参照モデルがリクエストを拒むかどうかと、サーバーが 400 を返すかどうかが一致することを確かめます。
+
+次に、`writeError` の `ErrSoldOut` の case を書き忘れてみます。`TestSpec` では見つからないバグです:
 
 ```
 $ go test -run 'TestServer$' ./tickets/
@@ -680,10 +701,10 @@ $ go test -run 'TestServer$' ./tickets/
     spec_gen_test.go:79: [rapid] draw seats.val: 0x1
 ```
 
-`go test -run TestServer ./tickets/ -args -base-url=http://host:port` とすると、すでに動いているサーバー (言語は問いません) に対してテストします。その場合、ルートに `reset` のパスが必要です ([リファレンス](../reference.md#an-existing-http-api) を参照してください)。
+`go test -run TestServer ./tickets/ -args -base-url=http://host:port` とすると、すでに起動しているサーバー (実装言語は問いません) をテストします。その場合、ルートに `reset` のパスが必要です ([リファレンス](../reference.md#an-existing-http-api) を参照してください)。
 
 ## 次に読むもの
 
-- ほかのサービスを呼ぶサービス: `examples/shop` (決済サービスを呼ぶ予約) と `examples/store` (在庫と決済を呼ぶ注文)。`CallingService` と `System` は [リファレンス](../reference.md#systems) で説明しています。
-- 答えを並べられない仕様: `examples/search` (ヒットをどんな順に並べてもよい検索 API) は、答えを手書きの判定 (`checkWith`) で確かめ、その判定が仕様と一致することを証明しています。出典: https://www.m3tech.blog/entry/lean-api-verification
+- 他のサービスを呼び出すサービスの例: `examples/shop` (決済サービスを呼び出す予約サービス) と `examples/store` (在庫と決済を呼び出す注文サービス)。`CallingService` と `System` は [リファレンス](../reference.md#systems) で説明しています。
+- 結果を列挙できない仕様の例: `examples/search` (検索結果の並び順を実装に任せる検索 API) は、実装の返り値を手書きの判定 (`checkWith`) で確かめ、その判定が仕様と一致することを証明しています。出典: https://www.m3tech.blog/entry/lean-api-verification
 - DSL の規則と codegen のオプションは [リファレンス](../reference.md) にあります。
