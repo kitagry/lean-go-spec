@@ -69,6 +69,12 @@ def genRefIn (rows : Rows) (table : String) : Gen (Ref α) := do
 def genNatNear (small bound : Nat) : Gen Nat := do
   if (← genNatUpTo 9) == 0 then return bound + (← genNatUpTo 1) else genNatUpTo small
 
+/-- A list of up to 2 elements, and one time in ten of `bound` or `bound + 1`
+(a rule on its length then decides). -/
+def genListNear [HuntGen α] (rows : Rows) (bound : Nat) : Gen (List α) := do
+  let n ← if (← genNatUpTo 9) == 0 then pure (bound + (← genNatUpTo 1)) else genNatUpTo 2
+  (List.range n).mapM fun _ => HuntGen.genWith rows
+
 /-- Draws until the entity's rules accept the value. -/
 def genValid (draw : Gen (Except String α)) : Gen α := go 50
 where
@@ -86,7 +92,10 @@ def genElement (xs : Array α) (h : 0 < xs.size) : Gen α := do
 instance : HuntGen Nat := ⟨fun _ => genNatUpTo smallNat, fun _ n => n⟩
 instance : HuntGen Int := ⟨fun _ => return Int.ofNat (← genNatUpTo (2 * smallNat)) - smallNat, fun _ n => n⟩
 instance : HuntGen Bool := ⟨fun _ => return (← genNatUpTo 1) == 1, fun _ b => b⟩
-instance : HuntGen String := ⟨fun _ => genElement #["", "a", "あ"] (by decide), fun _ s => s⟩
+/-- Few strings, so two drawn strings are often equal; with the spaces a trim
+drops and a comma, so rules and steps on them are reached. -/
+instance : HuntGen String :=
+  ⟨fun _ => genElement #["", "a", "あ", " ", " a", "a,b"] (by decide), fun _ s => s⟩
 instance : HuntGen Unit := ⟨fun _ => return (), fun _ u => u⟩
 
 instance [HuntGen α] : HuntGen (List α) where
@@ -336,6 +345,7 @@ def fieldGen (rows : Ident) (ty : Expr) (hi : Option Nat) (edge : Option Nat := 
     | none => `(LeanGoSpec.Hunt.genRef)
   | (``Nat, #[]), some hi, some b => `(LeanGoSpec.Hunt.genNatNear $(quote hi) $(quote b))
   | (``Nat, #[]), some hi, none => `(LeanGoSpec.Hunt.genNatUpTo $(quote hi))
+  | (``List, #[_]), some _, some b => `(LeanGoSpec.Hunt.genListNear $rows $(quote b))
   | _, _, _ => `(LeanGoSpec.Hunt.HuntGen.genWith $rows)
 
 def fieldMap (f : Ident) (ty : Expr) (x : Term) : TermElabM Term := do
@@ -365,7 +375,12 @@ def mkHuntGenInstance (n : Name) : TermElabM Command := do
     let vars : Array Ident := data.map fun (fld, _) => mkIdent (Name.mkSimple s!"f_{fld}")
     let gens ← data.mapM fun (fld, ty) => do
       if isEntity then
-        fieldGen rows ty (some (LeanGoSpec.Gen.drawBound fld rules)) (LeanGoSpec.Gen.edgeBound fld rules)
+        -- A list's edge is its length bound, up to 20 (as in the Go tests): a
+        -- longer list's elements would mostly decide, and it is slow to draw.
+        let edge := if ty.isAppOf ``List then
+            (LeanGoSpec.Gen.upperBound fld (LeanGoSpec.Gen.byLength rules)).filter (· ≤ 20)
+          else LeanGoSpec.Gen.edgeBound fld rules
+        fieldGen rows ty (some (LeanGoSpec.Gen.drawBound fld rules)) edge
       else fieldGen rows ty none
     if isEntity then
       let validate := mkIdent (n ++ `validate)

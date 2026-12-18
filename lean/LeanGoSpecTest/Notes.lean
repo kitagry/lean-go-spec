@@ -4,12 +4,33 @@ import LeanGoSpec
 A small notes service with a REST API of its own, for the tests of an existing
 HTTP API (`@[api_routes]`): `next` answers the oldest unread note, or nothing
 (a 204 on the wire) when every note is read. A note's title and tags may be
-left out of a request, and an absent title is left out of the answer.
+left out of a request, and an absent title is left out of the answer. The text
+is stored trimmed and must not be blank; a tag has no comma, and a note has at
+most ten.
 -/
 
 namespace Notes
 
 open LeanGoSpec
+
+/-- A note's text: not blank once trimmed. -/
+structure Text where
+  val : String
+  notBlank : 1 ≤ (Str.trim val).length
+  max : val.length ≤ 200
+  deriving Api
+
+structure Tag where
+  val : String
+  min : 1 ≤ val.length
+  max : val.length ≤ 20
+  noComma : Str.NoneOf val ","
+  deriving Api
+
+structure Tags where
+  val : List Tag
+  max : val.length ≤ 10
+  deriving Api
 
 structure Note where
   text : String
@@ -34,7 +55,7 @@ structure NoteView where
   deriving Api
 
 inductive Op where
-  | add (text : String) (title : Optional String) (tags : Optional (List String))
+  | add (text : Text) (title : Optional String) (tags : Optional Tags)
   | get (id : Ref Note)
   /-- The oldest unread note, now read; none when every note is read. -/
   | next
@@ -49,7 +70,8 @@ def ids (s : State) : List (Ref Note) := (List.range s.notes.size).map (⟨·⟩
 
 def step (s : State) : (op : Op) → Except Err (State × op.Resp)
   | .add text title tags => do
-    let (t, id) := s.notes.insert ⟨text, title, tags.val.getD [], false⟩
+    let tags := (tags.val.map (·.val.map (·.val))).getD []
+    let (t, id) := s.notes.insert ⟨Str.trim text.val, title, tags, false⟩
     return (⟨t⟩, id)
   | .get id => do
     let n ← (s.notes.find id).orThrow .notFound

@@ -39,7 +39,7 @@ func routePathArg(v any) string {
 	return s
 }
 
-func (x *routeHandler) Add(ctx context.Context, text string, title Optional[string], tags Optional[[]string]) (NoteID, error) {
+func (x *routeHandler) Add(ctx context.Context, text Text, title Optional[string], tags Optional[Tags]) (NoteID, error) {
 	var out NoteID
 	err := lgs.CallRoute[Err](ctx, x.rc, "POST", "/notes", map[string]any{"text": text, "title": title, "tags": tags}, lgs.Statuses{OK: 201}, &out)
 	return out, err

@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 // memory keeps the notes in memory.
@@ -16,12 +18,21 @@ type memory struct {
 	notes []NoteView
 }
 
-func (m *memory) Add(_ context.Context, text string, title Optional[string], tags Optional[[]string]) (NoteID, error) {
+func (m *memory) Add(_ context.Context, text Text, title Optional[string], tags Optional[Tags]) (NoteID, error) {
+	return m.add(strings.TrimSpace(text.Val()), title, tags), nil
+}
+
+// add stores text as it is given: Add trims it, the bug "noTrim" does not.
+func (m *memory) add(text string, title Optional[string], tags Optional[Tags]) NoteID {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	id := NoteID(len(m.notes))
-	m.notes = append(m.notes, NoteView{ID: id, Text: text, Title: title, Tags: tags.Val})
-	return id, nil
+	var names []string
+	for _, tag := range tags.Val.Val() {
+		names = append(names, tag.Val())
+	}
+	m.notes = append(m.notes, NoteView{ID: id, Text: text, Title: title, Tags: names})
+	return id
 }
 
 func (m *memory) Get(_ context.Context, id NoteID) (NoteView, error) {
@@ -49,7 +60,9 @@ func (m *memory) Next(context.Context) (*NoteID, error) {
 // newServer serves the notes as a REST API: ids count from 1, a new note is
 // answered with 201, and no unread note with 204. A title and tags may be left
 // out or null; an answer leaves out a title that is not there, and links the
-// note ("self"). NOTES_BUG plants a bug in it.
+// note ("self"). It checks its input by hand, as a server does: the text is
+// trimmed and not blank, a tag has 1 to 20 runes and no comma, at most ten
+// tags. NOTES_BUG plants a bug in it.
 func newServer() http.Handler {
 	h := &memory{}
 	bug := os.Getenv("NOTES_BUG")
@@ -69,15 +82,31 @@ func newServer() http.Handler {
 			http.Error(w, "tags are required", http.StatusBadRequest)
 			return
 		}
+		if why := checkInput(bug, *req.Text, req.Title, req.Tags, h); why != "" {
+			http.Error(w, why, http.StatusBadRequest)
+			return
+		}
 		var title Optional[string]
 		if req.Title != nil {
 			title = Optional[string]{Val: *req.Title, Set: true}
 		}
-		var tags Optional[[]string]
+		var tags Optional[Tags]
 		if req.Tags != nil {
-			tags = Optional[[]string]{Val: *req.Tags, Set: true}
+			var list []Tag
+			for _, name := range *req.Tags {
+				// Checked by checkInput, so built directly (NewTag would refuse a
+				// comma that a bug let through).
+				list = append(list, Tag{val: name})
+			}
+			tags = Optional[Tags]{Val: Tags{val: list}, Set: true}
 		}
-		id, _ := h.Add(r.Context(), *req.Text, title, tags)
+		var id NoteID
+		if bug == "noTrim" {
+			// Stored as sent, not trimmed.
+			id = h.add(*req.Text, title, tags)
+		} else {
+			id, _ = h.Add(r.Context(), Text{val: *req.Text}, title, tags)
+		}
 		w.WriteHeader(http.StatusCreated)
 		_ = json.MarshalWrite(w, uint64(id)+1)
 	})
@@ -117,4 +146,42 @@ func newServer() http.Handler {
 		_ = json.MarshalWrite(w, uint64(*id)+1)
 	})
 	return mux
+}
+
+// checkInput is the server's own input check: "" when the input is fine.
+func checkInput(bug, text string, title *string, tags *[]string, h *memory) string {
+	if strings.TrimSpace(text) == "" {
+		return "text is blank"
+	}
+	if utf8.RuneCountInString(text) > 200 {
+		return "text is too long"
+	}
+	maxTags := 10
+	if bug == "tagLimit9" {
+		maxTags = 9
+	}
+	if tags != nil {
+		if len(*tags) > maxTags {
+			return "too many tags"
+		}
+		for _, tag := range *tags {
+			if n := utf8.RuneCountInString(tag); n < 1 || n > 20 {
+				return "a tag has 1 to 20 characters"
+			}
+			if bug != "commaTag" && strings.Contains(tag, ",") {
+				return "a tag has no comma"
+			}
+		}
+	}
+	// Bug "uniqueTitle": a title another note has is refused.
+	if bug == "uniqueTitle" && title != nil {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		for _, n := range h.notes {
+			if n.Title.Set && n.Title.Val == *title {
+				return "the title is taken"
+			}
+		}
+	}
+	return ""
 }

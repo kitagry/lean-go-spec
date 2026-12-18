@@ -1,9 +1,11 @@
 import Lean
+import LeanGoSpec.Str
 
 /-!
 The forms of an entity's `Prop` field that translate to Go: comparisons,
-`∧ ∨ ¬`, number literals, constants that evaluate to a number, `String.length`
-and `List.length`. Both the Lean validator's error text and the Go check are
+`∧ ∨ ¬`, number literals, constants that evaluate to a number, `String.length`,
+`List.length`, `Str.trim` (spaces at either end dropped) and `Str.NoneOf s cs`
+(none of the characters of the literal `cs`). Both the Lean validator's error text and the Go check are
 rendered from this one tree, so the two sides name a broken rule the same way.
 -/
 
@@ -18,6 +20,8 @@ inductive PExpr where
   | const (name : Name) (value : Nat)
   | strLen (e : PExpr)
   | listLen (e : PExpr)
+  | trim (e : PExpr)
+  | noneOf (e : PExpr) (chars : String)
   /-- `op` is one of `≤ < ≥ > = ≠`. -/
   | cmp (op : String) (a b : PExpr)
   | and (a b : PExpr)
@@ -47,6 +51,11 @@ partial def PExpr.parseM (e : Expr) : ExceptT MessageData MetaM PExpr := do
   | (``Not, #[a]) => return .not (← parseM a)
   | (``String.length, #[a]) => return .strLen (← parseM a)
   | (``List.length, #[_, a]) => return .listLen (← parseM a)
+  | (``LeanGoSpec.Str.trim, #[a]) => return .trim (← parseM a)
+  | (``LeanGoSpec.Str.NoneOf, #[a, cs]) =>
+    match (← whnfD cs) with
+    | .lit (.strVal s) => return .noneOf (← parseM a) s
+    | _ => throwThe MessageData m!"Str.NoneOf takes a string literal: {cs}"
   | (``OfNat.ofNat, #[_, n, _]) =>
     match ← natValue? n with
     | some n => return .nat n
@@ -64,7 +73,7 @@ partial def PExpr.parseM (e : Expr) : ExceptT MessageData MetaM PExpr := do
 def PExpr.parse (e : Expr) : MetaM (Except MessageData PExpr) := (parseM e).run
 
 def PExpr.atomic : PExpr → Bool
-  | .var _ | .nat _ | .const .. | .strLen _ | .listLen _ => true
+  | .var _ | .nat _ | .const .. | .strLen _ | .listLen _ | .trim _ => true
   | _ => false
 
 /-- Lean-like text, as in the source (`1 ≤ val`). -/
@@ -74,6 +83,8 @@ partial def PExpr.text : PExpr → String
   | .const c _ => c.getString!
   | .strLen e => s!"{e.text}.length"
   | .listLen e => s!"{e.text}.length"
+  | .trim e => s!"(Str.trim {e.text})"
+  | .noneOf e cs => s!"Str.NoneOf {e.text} {(Json.str cs).compress}"
   | .cmp op a b => s!"{a.text} {op} {b.text}"
   | .and a b => s!"{paren a} ∧ {paren b}"
   | .or a b => s!"{paren a} ∨ {paren b}"

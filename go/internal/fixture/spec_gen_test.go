@@ -16,7 +16,7 @@ import (
 //
 //	func newTestHandler() Handler
 
-const specHash = "17384458708858184370"
+const specHash = "15303250295375480424"
 
 func TestSpec(t *testing.T) {
 	m := lgs.StartModel(t, lgs.ModelPath("FIXTURE_MODEL", "../../../lean/.lake/build/bin", "fixture-model"), specHash)
@@ -80,7 +80,7 @@ func TestSpec(t *testing.T) {
 }
 
 func drawName(t *rapid.T, refs *lgs.Refs, label string) (Name, any, bool) {
-	s := rapid.StringOfN(rapid.RuneFrom([]rune("aあ")), 0, 6, -1).Draw(t, label+".s")
+	s := refs.DrawString(t, label+".s", 5)
 	v, err := NewName(s)
 	return v, s, err == nil
 }

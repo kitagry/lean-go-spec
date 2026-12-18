@@ -10,7 +10,7 @@ import (
 	"github.com/kitagry/lean-go-spec/go/lgs"
 )
 
-const specHash = "8064133115827285454"
+const specHash = "12979800162322985677"
 
 // Model is Notes.service served by its Lean reference model, as a notes.Handler.
 // An error that is not the spec's means the model process misbehaved.
@@ -28,7 +28,7 @@ func Start(t testing.TB) *Model {
 // created, by the Lean name of the row type.
 func (m *Model) Reset() (map[string]uint32, error) { return m.m.ResetTo(nil) }
 
-func (m *Model) Add(ctx context.Context, text string, title notes.Optional[string], tags notes.Optional[[]string]) (notes.NoteID, error) {
+func (m *Model) Add(ctx context.Context, text notes.Text, title notes.Optional[string], tags notes.Optional[notes.Tags]) (notes.NoteID, error) {
 	var out notes.NoteID
 	err := lgs.Invoke[notes.Err](m.m, lgs.Op("add", "text", text, "title", title, "tags", tags), &out)
 	return out, err

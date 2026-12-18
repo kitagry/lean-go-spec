@@ -173,9 +173,17 @@ def addConsts : PExpr → GenM Unit
     | some (_, v') =>
       if v' != v then throwError "{c} and another constant are both {n} in Go"
     | none => modify fun s => { s with consts := s.consts.push (n, v) }
-  | .strLen e | .listLen e | .not e => addConsts e
+  | .strLen e | .listLen e | .not e | .trim e | .noneOf e _ => addConsts e
   | .cmp _ a b | .and a b | .or a b => do addConsts a; addConsts b
   | .var _ | .nat _ => pure ()
+
+/-- The rules on a string's or a list's length (`val.length ≤ n`) as rules on
+the field itself, for the bounds below: a field is a number, a string or a
+list, so the two never mix. -/
+def byLength (rules : Array GoRule) : Array GoRule :=
+  rules.map fun r => match r.expr with
+    | .cmp op (.strLen (.var v)) b | .cmp op (.listLen (.var v)) b => { r with expr := .cmp op (.var v) b }
+    | _ => r
 
 /-- An upper bound of field `f` that the rules state directly (`f ≤ n`, `f < n`). -/
 def upperBound (f : Name) (rules : Array GoRule) : Option Nat :=
@@ -188,10 +196,7 @@ def upperBound (f : Name) (rules : Array GoRule) : Option Nat :=
 /-- How far to draw field `f`: one past the bound the rules put on its value or,
 for a string, its length, so the invalid side is drawn too. -/
 def drawBound (f : Name) (rules : Array GoRule) : Nat :=
-  let byLen := rules.map fun r => match r.expr with
-    | .cmp op (.strLen (.var v)) b => { r with expr := .cmp op (.var v) b }
-    | _ => r
-  match upperBound f byLen with
+  match upperBound f (byLength rules) with
   | some b => min (b + 1) 20
   | none => 20
 

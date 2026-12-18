@@ -16,7 +16,7 @@ import (
 //
 //	func newTestHandler() Handler
 
-const specHash = "8064133115827285454"
+const specHash = "12979800162322985677"
 
 func TestSpec(t *testing.T) {
 	m := lgs.StartModel(t, lgs.ModelPath("NOTES_MODEL", "../../../lean/.lake/build/bin", "notes-model"), specHash)
@@ -27,17 +27,11 @@ func TestSpec(t *testing.T) {
 		h := newTestHandler()
 		t.Repeat(map[string]func(*rapid.T){
 			"add": func(t *rapid.T) {
-				text, textRaw, _ := lgs.Value(rapid.StringOfN(rapid.RuneFrom([]rune("aあ")), 0, 3, -1).Draw(t, "text"))
-				title, titleRaw, titleOK := lgs.DrawOptional(t, "title", func(t *rapid.T, label string) (string, any, bool) {
-					return lgs.Value(rapid.StringOfN(rapid.RuneFrom([]rune("aあ")), 0, 3, -1).Draw(t, label))
-				}, func(v string, set bool) Optional[string] { return Optional[string]{Val: v, Set: set} })
-				tags, tagsRaw, tagsOK := lgs.DrawOptional(t, "tags", func(t *rapid.T, label string) ([]string, any, bool) {
-					return lgs.DrawList(t, label, func(t *rapid.T, label string) (string, any, bool) {
-						return lgs.Value(rapid.StringOfN(rapid.RuneFrom([]rune("aあ")), 0, 3, -1).Draw(t, label))
-					})
-				}, func(v []string, set bool) Optional[[]string] { return Optional[[]string]{Val: v, Set: set} })
+				text, textRaw, textOK := drawText(t, refs, "text")
+				title, titleRaw, titleOK := lgs.DrawOptional(t, "title", func(t *rapid.T, label string) (string, any, bool) { return lgs.Value(refs.DrawString(t, label, -1)) }, func(v string, set bool) Optional[string] { return Optional[string]{Val: v, Set: set} })
+				tags, tagsRaw, tagsOK := lgs.DrawOptional(t, "tags", func(t *rapid.T, label string) (Tags, any, bool) { return drawTags(t, refs, label) }, func(v Tags, set bool) Optional[Tags] { return Optional[Tags]{Val: v, Set: set} })
 				op := lgs.Op("add", "text", textRaw, "title", titleRaw, "tags", tagsRaw)
-				if !(titleOK && tagsOK) {
+				if !(textOK && titleOK && tagsOK) {
 					lgs.ExpectInvalid(t, m, op)
 					return
 				}
@@ -66,6 +60,24 @@ func TestSpec(t *testing.T) {
 			},
 		})
 	})
+}
+
+func drawText(t *rapid.T, refs *lgs.Refs, label string) (Text, any, bool) {
+	val := refs.DrawString(t, label+".val", 200)
+	v, err := NewText(val)
+	return v, val, err == nil
+}
+
+func drawTags(t *rapid.T, refs *lgs.Refs, label string) (Tags, any, bool) {
+	val, valRaw, valOK := lgs.DrawListNear(t, label+".val", 10, func(t *rapid.T, label string) (Tag, any, bool) { return drawTag(t, refs, label) })
+	v, err := NewTags(val)
+	return v, valRaw, err == nil && valOK
+}
+
+func drawTag(t *rapid.T, refs *lgs.Refs, label string) (Tag, any, bool) {
+	val := refs.DrawString(t, label+".val", 20)
+	v, err := NewTag(val)
+	return v, val, err == nil
 }
 
 var refTables = map[reflect.Type]string{

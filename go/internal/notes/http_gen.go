@@ -3,7 +3,6 @@
 package notes
 
 import (
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"io"
@@ -46,9 +45,9 @@ func NewHTTPHandler(h Handler) http.Handler {
 
 // addRequest is the body of POST /add.
 type addRequest struct {
-	Text  string             `json:"text"`
-	Title Optional[string]   `json:"title,omitzero"`
-	Tags  Optional[[]string] `json:"tags,omitzero"`
+	Text  Text             `json:"text"`
+	Title Optional[string] `json:"title,omitzero"`
+	Tags  Optional[Tags]   `json:"tags,omitzero"`
 }
 
 func (x *addRequest) UnmarshalJSON(b []byte) error {
@@ -79,17 +78,8 @@ func (x *addRequest) UnmarshalJSON(b []byte) error {
 		if raw.Kind() == 'n' {
 			return errOptionalNull("addRequest.tags")
 		}
-		{
-			var elems2 []jsontext.Value
-			if err := decodeNotNull(raw, "addRequest.tags", &elems2); err != nil {
-				return err
-			}
-			v.Tags.Val = make([]string, len(elems2))
-			for i2, elem2 := range elems2 {
-				if err := decodeNotNull(elem2, "addRequest.tags", &v.Tags.Val[i2]); err != nil {
-					return err
-				}
-			}
+		if err := decodeNotNull(raw, "addRequest.tags", &v.Tags.Val); err != nil {
+			return err
 		}
 		v.Tags.Set = true
 	}

@@ -36,7 +36,7 @@ def drawPrim (ty : GoTy) (hi : Nat) (label : String) : Except String String :=
   | .prim "uint64" => .ok s!"rapid.Uint64Range(0, {hi}).Draw(t, {label})"
   | .prim "int64" => .ok s!"rapid.Int64Range(-{hi}, {hi}).Draw(t, {label})"
   | .prim "bool" => .ok s!"rapid.Bool().Draw(t, {label})"
-  | .prim "string" => .ok s!"rapid.StringOfN(rapid.RuneFrom([]rune(\"aあ\")), 0, {hi}, -1).Draw(t, {label})"
+  | .prim "string" => .ok s!"refs.DrawString(t, {label}, -1)"
   | ty => .error s!"no generator for {ty.render}"
 
 /-- A Go expression of `(T, any, bool)` drawing a value of `ty`: the value, its
@@ -61,25 +61,48 @@ partial def drawExpr (info : ServiceInfo) (ty : GoTy) (label : String) : Except 
 def renderDraw (info : ServiceInfo) : GoDecl → Except String String
   | .entity _ name _ fields rules => do
     let mut out := s!"func {drawFn name}(t *rapid.T, refs *lgs.Refs, label string) ({name}, any, bool) \{\n"
+    -- Each field's raw form, and whether its draw fits its type (a list's elements).
+    let mut raws : Array String := #[]
+    let mut oks : Array String := #[]
     for f in fields do
       let label := s!"label+\".{f.lean}\""
       let hi := drawBound f.lean rules
-      -- `bound + 1` has to fit the Go type, or it wraps to 0 and the edge is never drawn.
-      let width : Option Nat := match f.ty with
-        | .prim "uint32" => some (2 ^ 32)
-        | .prim "uint64" => some (2 ^ 64)
-        | _ => none
-      let draw ← match width, edgeBound f.lean rules with
-        | some w, some b =>
-          if b + 1 < w then pure s!"{f.ty.render}(lgs.NearBound(t, {label}, {hi}, {b}))"
-          else drawPrim f.ty hi label
-        | _, _ => drawPrim f.ty hi label
-      out := out ++ s!"\t{testLocal f.lean} := {draw}\n"
+      let x := testLocal f.lean
+      -- A bound on a string's or a list's length, for drawing up to it and past it.
+      let lenBound := match upperBound f.lean (byLength rules) with
+        | some b => toString b
+        | none => "-1"
+      match f.ty with
+      | .prim "string" =>
+        out := out ++ s!"\t{x} := refs.DrawString(t, {label}, {lenBound})\n"
+        raws := raws.push x
+      | .slice e =>
+        out := out ++ s!"\t{x}, {x}Raw, {x}OK := lgs.DrawListNear(t, {label}, {lenBound}, func(t *rapid.T, label string) ({e.render}, any, bool) \{ return {← drawExpr info e "label"} })\n"
+        raws := raws.push s!"{x}Raw"
+        oks := oks.push s!"{x}OK"
+      | .prim _ =>
+        -- `bound + 1` has to fit the Go type, or it wraps to 0 and the edge is never drawn.
+        let width : Option Nat := match f.ty with
+          | .prim "uint32" => some (2 ^ 32)
+          | .prim "uint64" => some (2 ^ 64)
+          | _ => none
+        let draw ← match width, edgeBound f.lean rules with
+          | some w, some b =>
+            if b + 1 < w then pure s!"{f.ty.render}(lgs.NearBound(t, {label}, {hi}, {b}))"
+            else drawPrim f.ty hi label
+          | _, _ => drawPrim f.ty hi label
+        out := out ++ s!"\t{x} := {draw}\n"
+        raws := raws.push x
+      | ty =>
+        out := out ++ s!"\t{x}, {x}Raw, {x}OK := {← drawExpr info ty label}\n"
+        raws := raws.push s!"{x}Raw"
+        oks := oks.push s!"{x}OK"
     let args := ", ".intercalate (fields.map (testLocal ·.lean)).toList
-    let raw := if fields.size == 1 then testLocal fields[0]!.lean
-      else "map[string]any{" ++ ", ".intercalate (fields.map fun f =>
-        s!"{goString f.lean.toString}: {testLocal f.lean}").toList ++ "}"
-    out := out ++ s!"\tv, err := {newFn name}({args})\n\treturn v, {raw}, err == nil\n}\n\n"
+    let raw := if fields.size == 1 then raws[0]!
+      else "map[string]any{" ++ ", ".intercalate ((fields.zip raws).map fun (f, r) =>
+        s!"{goString f.lean.toString}: {r}").toList ++ "}"
+    let ok := " && ".intercalate ("err == nil" :: oks.toList)
+    out := out ++ s!"\tv, err := {newFn name}({args})\n\treturn v, {raw}, {ok}\n}\n\n"
     return out
   | .struct _ name _ fields => do
     let mut out := s!"func {drawFn name}(t *rapid.T, refs *lgs.Refs, label string) ({name}, any, bool) \{\n"

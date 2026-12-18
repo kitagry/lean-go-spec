@@ -11,6 +11,8 @@ import (
 // ids (plus one that does not exist). Tables are named by the Lean row type.
 type Refs struct {
 	n map[string]uint32
+	// strs are the strings drawn so far in this case, drawn again now and then.
+	strs []string
 	// tables maps the generated id types to their tables, for SeenIn.
 	tables map[reflect.Type]string
 }

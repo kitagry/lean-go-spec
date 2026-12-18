@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // ValidationError reports which rule of an entity an input broke.
@@ -160,6 +161,119 @@ func (o Optional[T]) MarshalJSONTo(enc *jsontext.Encoder) error {
 // left out.
 func errOptionalNull(typ string) error {
 	return fmt.Errorf("%s: null for a key that may only be left out", typ)
+}
+
+// Text is Notes.Text.
+//
+// A note's text: not blank once trimmed.
+// Only NewText makes a valid value.
+type Text struct {
+	val string
+}
+
+// NewText checks the rules of Notes.Text in order.
+func NewText(val string) (Text, error) {
+	if !(1 <= utf8.RuneCountInString(strings.TrimSpace(val))) {
+		return Text{}, &ValidationError{Type: "Text", Rule: "notBlank: 1 ≤ (Str.trim val).length", Value: val}
+	}
+	if !(utf8.RuneCountInString(val) <= 200) {
+		return Text{}, &ValidationError{Type: "Text", Rule: "max: val.length ≤ 200", Value: val}
+	}
+	return Text{val: val}, nil
+}
+
+func (x Text) Val() string { return x.val }
+
+func (x Text) MarshalJSON() ([]byte, error) { return json.Marshal(x.val) }
+
+func (x *Text) UnmarshalJSON(b []byte) error {
+	var raw string
+	if err := decodeNotNull(jsontext.Value(b), "Text", &raw); err != nil {
+		return err
+	}
+	v, err := NewText(raw)
+	if err != nil {
+		return err
+	}
+	*x = v
+	return nil
+}
+
+// Tag is Notes.Tag.
+// Only NewTag makes a valid value.
+type Tag struct {
+	val string
+}
+
+// NewTag checks the rules of Notes.Tag in order.
+func NewTag(val string) (Tag, error) {
+	if !(1 <= utf8.RuneCountInString(val)) {
+		return Tag{}, &ValidationError{Type: "Tag", Rule: "min: 1 ≤ val.length", Value: val}
+	}
+	if !(utf8.RuneCountInString(val) <= 20) {
+		return Tag{}, &ValidationError{Type: "Tag", Rule: "max: val.length ≤ 20", Value: val}
+	}
+	if !(!strings.ContainsAny(val, ",")) {
+		return Tag{}, &ValidationError{Type: "Tag", Rule: "noComma: Str.NoneOf val \",\"", Value: val}
+	}
+	return Tag{val: val}, nil
+}
+
+func (x Tag) Val() string { return x.val }
+
+func (x Tag) MarshalJSON() ([]byte, error) { return json.Marshal(x.val) }
+
+func (x *Tag) UnmarshalJSON(b []byte) error {
+	var raw string
+	if err := decodeNotNull(jsontext.Value(b), "Tag", &raw); err != nil {
+		return err
+	}
+	v, err := NewTag(raw)
+	if err != nil {
+		return err
+	}
+	*x = v
+	return nil
+}
+
+// Tags is Notes.Tags.
+// Only NewTags makes a valid value.
+type Tags struct {
+	val []Tag
+}
+
+// NewTags checks the rules of Notes.Tags in order.
+func NewTags(val []Tag) (Tags, error) {
+	if !(len(val) <= 10) {
+		return Tags{}, &ValidationError{Type: "Tags", Rule: "max: val.length ≤ 10", Value: val}
+	}
+	return Tags{val: val}, nil
+}
+
+func (x Tags) Val() []Tag { return x.val }
+
+func (x Tags) MarshalJSON() ([]byte, error) { return json.Marshal(x.val) }
+
+func (x *Tags) UnmarshalJSON(b []byte) error {
+	var raw []Tag
+	{
+		var elems1 []jsontext.Value
+		if err := decodeNotNull(jsontext.Value(b), "Tags", &elems1); err != nil {
+			return err
+		}
+		raw = make([]Tag, len(elems1))
+		for i1, elem1 := range elems1 {
+			if err := decodeNotNull(elem1, "Tags", &raw[i1]); err != nil {
+				return err
+			}
+		}
+	}
+	v, err := NewTags(raw)
+	if err != nil {
+		return err
+	}
+	*x = v
+	return nil
 }
 
 // NoteID points at one Notes.Note (LeanGoSpec.Ref). Ids are numbered from 0 in creation order.

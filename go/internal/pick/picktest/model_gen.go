@@ -10,7 +10,7 @@ import (
 	"github.com/kitagry/lean-go-spec/go/lgs"
 )
 
-const specHash = "3410177737150396469"
+const specHash = "718386698052832319"
 
 // Model is Pick.service served by its Lean reference model, as a pick.Handler.
 // An error that is not the spec's means the model process misbehaved.

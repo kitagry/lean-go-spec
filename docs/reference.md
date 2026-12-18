@@ -89,6 +89,23 @@ codegen rejects any other rule and names the field.
 A rule broken in `New<T>` is a `*ValidationError` naming the field and the rule
 as written in Lean (`hpos: 1 ≤ val`).
 
+A rule is a comparison (`≤ < ≥ > = ≠`), `∧ ∨ ¬`, number literals, constants
+that evaluate to a number, `String.length`, `List.length`, and two string
+functions that mean the same in Go:
+
+| Lean | Go |
+|---|---|
+| `Str.trim s` (spaces at either end dropped, Unicode's as Go's) | `strings.TrimSpace(s)` |
+| `Str.NoneOf s ","` (none of the characters of a literal) | `!strings.ContainsAny(s, ",")` |
+
+```lean
+structure Tag where
+  val : String
+  notBlank : 1 ≤ (Str.trim val).length
+  noComma : Str.NoneOf val ","
+  deriving Api
+```
+
 ## JSON
 
 Both sides use the same form, made by `deriving Api` in Lean and by the codegen
@@ -128,7 +145,10 @@ returns the first violation, shrunk.
 A scenario is a config and a list of operations, with lengths growing like
 Plausible's. Values come from small domains: an entity's `Nat` from
 `0..min(bound + 1, 20)` (one past the bound, so its rule is tested), and now and
-then the bound itself when it is larger; a `Ref` into a table the config filled
+then the bound itself when it is larger; a `String` from `"" "a" "あ" " " " a"
+"a,b"` (few, so two are often equal, with the spaces a trim drops and a comma);
+a list of 0 to 2 elements, and now and then as long as its length rule allows
+or one more; a `Ref` into a table the config filled
 with `n` rows mostly from those rows, otherwise from `0..3` and the rows the
 operations make. Shrinking drops operations and renumbers the references after
 a dropped one. `#hunt` fails, rather than reporting nothing, when no config
@@ -138,6 +158,13 @@ A system: `system_gens% sys` (after `derive_hunt_gens` on the caller and every
 callee), then `huntSeed sys.toService ...`. Its events are the caller's
 operations and the network's: deliver, drop or duplicate a message in flight,
 a timeout, a restart.
+
+The Go tests draw alike: a string from `a`, `あ`, spaces (ASCII, a tab, U+3000)
+and a comma; one time in three a string drawn before in the same case, so two
+strings are often equal; mostly short, now and then up to its length bound and
+one past it (past 20 runes, a short string repeated). A list whose length a rule
+bounds (up to 20) is drawn at the bound and one past it now and then, with
+elements that keep their own rules.
 
 ## The reference model
 

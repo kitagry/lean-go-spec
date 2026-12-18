@@ -1,4 +1,5 @@
 import LeanGoSpec.Json
+import LeanGoSpec.Str
 import LeanGoSpec.Core
 import LeanGoSpec.Check
 import LeanGoSpec.Routes
