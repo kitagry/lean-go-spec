@@ -23,22 +23,29 @@ func TestHTTP(t *testing.T) {
 				_, titleRaw, _ := lgs.DrawOptional(t, "title", func(t *rapid.T, label string) (string, any, bool) { return lgs.Value(refs.DrawString(t, label, -1)) }, func(v string, set bool) Optional[string] { return Optional[string]{Val: v, Set: set} })
 				_, tagsRaw, _ := lgs.DrawOptional(t, "tags", func(t *rapid.T, label string) (Tags, any, bool) { return drawTags(t, refs, label) }, func(v Tags, set bool) Optional[Tags] { return Optional[Tags]{Val: v, Set: set} })
 				body := lgs.Mutate(t, map[string]any{"text": textRaw, "title": titleRaw, "tags": tagsRaw})
-				if got, ok := lgs.CheckHTTP[NoteID](t, m, "add", body, srv, true); ok {
+				if got, ok := lgs.CheckHTTPObserve[NoteID](t, m, "add", body, srv); ok {
 					refs.SeenIn(got)
 				}
 			},
 			"get": func(t *rapid.T) {
 				_, idRaw, _ := lgs.DrawRef[NoteID](t, refs, "Notes.Note", "id")
 				body := lgs.Mutate(t, map[string]any{"id": idRaw})
-				if got, ok := lgs.CheckHTTP[NoteView](t, m, "get", body, srv, true); ok {
+				if got, ok := lgs.CheckHTTPObserve[NoteView](t, m, "get", body, srv); ok {
 					refs.SeenIn(got)
 				}
 			},
 			"next": func(t *rapid.T) {
 				body := lgs.Mutate(t, map[string]any{})
-				if got, ok := lgs.CheckHTTP[*NoteID](t, m, "next", body, srv, true); ok {
+				if got, ok := lgs.CheckHTTPObserve[*NoteID](t, m, "next", body, srv); ok {
 					refs.SeenIn(got)
 				}
+			},
+			"edit": func(t *rapid.T) {
+				_, idRaw, _ := lgs.DrawRef[NoteID](t, refs, "Notes.Note", "id")
+				_, textRaw, _ := drawText(t, refs, "text")
+				_, versionRaw, _ := lgs.DrawEcho[Echo](t, refs, "version")
+				body := lgs.Mutate(t, map[string]any{"id": idRaw, "text": textRaw, "version": versionRaw})
+				lgs.CheckHTTPObserve[struct{}](t, m, "edit", body, srv)
 			},
 		})
 	})

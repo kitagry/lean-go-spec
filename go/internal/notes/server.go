@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"strconv"
@@ -12,11 +13,15 @@ import (
 	"unicode/utf8"
 )
 
-// memory keeps the notes in memory.
+// memory keeps the notes in memory. Each version is a random string, so a
+// test can only learn it from an answer. bug is NOTES_BUG.
 type memory struct {
 	mu    sync.Mutex
 	notes []NoteView
+	bug   string
 }
+
+func newVersion() Echo { return Echo("v-" + strconv.FormatUint(rand.Uint64(), 36)) }
 
 func (m *memory) Add(_ context.Context, text Text, title Optional[string], tags Optional[Tags]) (NoteID, error) {
 	return m.add(strings.TrimSpace(text.Val()), title, tags), nil
@@ -31,8 +36,27 @@ func (m *memory) add(text string, title Optional[string], tags Optional[Tags]) N
 	for _, tag := range tags.Val.Val() {
 		names = append(names, tag.Val())
 	}
-	m.notes = append(m.notes, NoteView{ID: id, Text: text, Title: title, Tags: names})
+	m.notes = append(m.notes, NoteView{ID: id, Text: text, Title: title, Tags: names, Version: newVersion()})
 	return id
+}
+
+func (m *memory) Edit(_ context.Context, id NoteID, text Text, version Echo) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if int(id) >= len(m.notes) {
+		return ErrNotFound
+	}
+	n := &m.notes[id]
+	// Bug "noVersionCheck": any version is taken.
+	if version != n.Version && m.bug != "noVersionCheck" {
+		return ErrConflict
+	}
+	n.Text = strings.TrimSpace(text.Val())
+	// Bug "sameVersion": an edit keeps the version.
+	if m.bug != "sameVersion" {
+		n.Version = newVersion()
+	}
+	return nil
 }
 
 func (m *memory) Get(_ context.Context, id NoteID) (NoteView, error) {
@@ -64,8 +88,8 @@ func (m *memory) Next(context.Context) (*NoteID, error) {
 // trimmed and not blank, a tag has 1 to 20 runes and no comma, at most ten
 // tags. NOTES_BUG plants a bug in it.
 func newServer() http.Handler {
-	h := &memory{}
 	bug := os.Getenv("NOTES_BUG")
+	h := &memory{bug: bug}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /notes", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -125,7 +149,7 @@ func newServer() http.Handler {
 		if tags == nil {
 			tags = []string{}
 		}
-		out := map[string]any{"id": uint64(v.ID) + 1, "text": v.Text, "tags": tags, "read": v.Read,
+		out := map[string]any{"id": uint64(v.ID) + 1, "text": v.Text, "tags": tags, "read": v.Read, "version": v.Version,
 			"self": "/notes/" + strconv.FormatUint(uint64(v.ID)+1, 10)}
 		// Bug "titleAlways": a note without a title answers an empty one.
 		if v.Title.Set || bug == "titleAlways" {
@@ -144,6 +168,31 @@ func newServer() http.Handler {
 			return
 		}
 		_ = json.MarshalWrite(w, uint64(*id)+1)
+	})
+	mux.HandleFunc("PUT /notes/{id}", func(w http.ResponseWriter, r *http.Request) {
+		n, err := strconv.ParseUint(r.PathValue("id"), 10, 32)
+		if err != nil || n == 0 {
+			http.Error(w, "no such note", http.StatusNotFound)
+			return
+		}
+		var req struct {
+			Text    *string `json:"text"`
+			Version *string `json:"version"`
+		}
+		if err := json.UnmarshalRead(r.Body, &req); err != nil || req.Text == nil || req.Version == nil {
+			http.Error(w, "text and version are required", http.StatusBadRequest)
+			return
+		}
+		if why := checkInput(bug, *req.Text, nil, nil, h); why != "" {
+			http.Error(w, why, http.StatusBadRequest)
+			return
+		}
+		switch err := h.Edit(r.Context(), NoteID(n-1), Text{val: *req.Text}, Echo(*req.Version)); {
+		case errors.Is(err, ErrNotFound):
+			http.Error(w, err.Error(), http.StatusNotFound)
+		case errors.Is(err, ErrConflict):
+			http.Error(w, err.Error(), http.StatusConflict)
+		}
 	})
 	return mux
 }

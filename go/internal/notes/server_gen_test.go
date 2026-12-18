@@ -37,7 +37,7 @@ func TestServer(t *testing.T) {
 					return
 				}
 				got, err := h.Add(ctx, text, title, tags)
-				lgs.Check[Err](t, m, op, got, err)
+				lgs.Observe[Err](t, m, op, got, err)
 				if err == nil {
 					refs.SeenIn(got)
 				}
@@ -46,7 +46,7 @@ func TestServer(t *testing.T) {
 				id, idRaw, _ := lgs.DrawRef[NoteID](t, refs, "Notes.Note", "id")
 				op := lgs.Op("get", "id", idRaw)
 				got, err := h.Get(ctx, id)
-				lgs.Check[Err](t, m, op, got, err)
+				lgs.Observe[Err](t, m, op, got, err)
 				if err == nil {
 					refs.SeenIn(got)
 				}
@@ -54,10 +54,21 @@ func TestServer(t *testing.T) {
 			"next": func(t *rapid.T) {
 				op := lgs.Op("next")
 				got, err := h.Next(ctx)
-				lgs.Check[Err](t, m, op, got, err)
+				lgs.Observe[Err](t, m, op, got, err)
 				if err == nil {
 					refs.SeenIn(got)
 				}
+			},
+			"edit": func(t *rapid.T) {
+				id, idRaw, _ := lgs.DrawRef[NoteID](t, refs, "Notes.Note", "id")
+				text, textRaw, textOK := drawText(t, refs, "text")
+				version, versionRaw, versionOK := lgs.DrawEcho[Echo](t, refs, "version")
+				op := lgs.Op("edit", "id", idRaw, "text", textRaw, "version", versionRaw)
+				if !(textOK && versionOK) {
+					lgs.ExpectInvalid(t, m, op)
+					return
+				}
+				lgs.Observe[Err](t, m, op, nil, h.Edit(ctx, id, text, version))
 			},
 		})
 	})
@@ -79,22 +90,29 @@ func TestServerRequests(t *testing.T) {
 				_, titleRaw, _ := lgs.DrawOptional(t, "title", func(t *rapid.T, label string) (string, any, bool) { return lgs.Value(refs.DrawString(t, label, -1)) }, func(v string, set bool) Optional[string] { return Optional[string]{Val: v, Set: set} })
 				_, tagsRaw, _ := lgs.DrawOptional(t, "tags", func(t *rapid.T, label string) (Tags, any, bool) { return drawTags(t, refs, label) }, func(v Tags, set bool) Optional[Tags] { return Optional[Tags]{Val: v, Set: set} })
 				c := lgs.RouteCase{Tag: "add", Method: "POST", Path: "/notes", PathArgs: map[string]any{}, Body: lgs.MutateKnownKeys(t, map[string]any{"text": textRaw, "title": titleRaw, "tags": tagsRaw}), OK: lgs.Statuses{OK: 201}}
-				if got, ok := lgs.CheckRoute[Err, NoteID](t, m, rc, c, true); ok {
+				if got, ok := lgs.CheckRoute[Err, NoteID](t, m, rc, c, false); ok {
 					refs.SeenIn(got)
 				}
 			},
 			"get": func(t *rapid.T) {
 				_, idRaw, _ := lgs.DrawRef[NoteID](t, refs, "Notes.Note", "id")
 				c := lgs.RouteCase{Tag: "get", Method: "GET", Path: "/notes/" + lgs.RawPathArg(idRaw, 1), PathArgs: map[string]any{"id": idRaw}, Body: nil, OK: lgs.Statuses{OK: 200}}
-				if got, ok := lgs.CheckRoute[Err, NoteView](t, m, rc, c, true); ok {
+				if got, ok := lgs.CheckRoute[Err, NoteView](t, m, rc, c, false); ok {
 					refs.SeenIn(got)
 				}
 			},
 			"next": func(t *rapid.T) {
 				c := lgs.RouteCase{Tag: "next", Method: "POST", Path: "/notes/next", PathArgs: map[string]any{}, Body: lgs.MutateKnownKeys(t, map[string]any{}), OK: lgs.Statuses{OK: 200, Empty: 204}}
-				if got, ok := lgs.CheckRoute[Err, *NoteID](t, m, rc, c, true); ok {
+				if got, ok := lgs.CheckRoute[Err, *NoteID](t, m, rc, c, false); ok {
 					refs.SeenIn(got)
 				}
+			},
+			"edit": func(t *rapid.T) {
+				_, idRaw, _ := lgs.DrawRef[NoteID](t, refs, "Notes.Note", "id")
+				_, textRaw, _ := drawText(t, refs, "text")
+				_, versionRaw, _ := lgs.DrawEcho[Echo](t, refs, "version")
+				c := lgs.RouteCase{Tag: "edit", Method: "PUT", Path: "/notes/" + lgs.RawPathArg(idRaw, 1), PathArgs: map[string]any{"id": idRaw}, Body: lgs.MutateKnownKeys(t, map[string]any{"text": textRaw, "version": versionRaw}), OK: lgs.Statuses{OK: 200}}
+				lgs.CheckRoute[Err, struct{}](t, m, rc, c, false)
 			},
 		})
 	})

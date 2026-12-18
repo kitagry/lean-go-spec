@@ -40,6 +40,13 @@ func NewHTTPHandler(h Handler) http.Handler {
 		got, err := h.Next(r.Context())
 		httpReply(w, got, err)
 	})
+	mux.HandleFunc("POST /edit", func(w http.ResponseWriter, r *http.Request) {
+		var req editRequest
+		if !httpDecode(w, r, &req) {
+			return
+		}
+		httpReply(w, nil, h.Edit(r.Context(), req.Id, req.Text, req.Version))
+	})
 	return mux
 }
 
@@ -121,6 +128,50 @@ func (x *nextRequest) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	var v nextRequest
+	*x = v
+	return nil
+}
+
+// editRequest is the body of POST /edit.
+type editRequest struct {
+	Id      NoteID `json:"id"`
+	Text    Text   `json:"text"`
+	Version Echo   `json:"version"`
+}
+
+func (x *editRequest) UnmarshalJSON(b []byte) error {
+	m, err := decodeObject(b, "editRequest", "id", "text", "version")
+	if err != nil {
+		return err
+	}
+	var v editRequest
+	{
+		raw, err := decodeKey(m, "editRequest", "id")
+		if err != nil {
+			return err
+		}
+		if err := decodeNotNull(raw, "editRequest.id", &v.Id); err != nil {
+			return err
+		}
+	}
+	{
+		raw, err := decodeKey(m, "editRequest", "text")
+		if err != nil {
+			return err
+		}
+		if err := decodeNotNull(raw, "editRequest.text", &v.Text); err != nil {
+			return err
+		}
+	}
+	{
+		raw, err := decodeKey(m, "editRequest", "version")
+		if err != nil {
+			return err
+		}
+		if err := decodeNotNull(raw, "editRequest.version", &v.Version); err != nil {
+			return err
+		}
+	}
 	*x = v
 	return nil
 }

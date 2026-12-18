@@ -35,3 +35,8 @@ func (f faulty) Get(ctx context.Context, id notes.NoteID) (notes.NoteView, error
 func (f faulty) Next(ctx context.Context) (*notes.NoteID, error) {
 	return lgs.Call(f.n, isSpecErr, func() (*notes.NoteID, error) { return f.h.Next(ctx) })
 }
+
+func (f faulty) Edit(ctx context.Context, id notes.NoteID, text notes.Text, version notes.Echo) error {
+	_, err := lgs.Call(f.n, isSpecErr, func() (struct{}, error) { return struct{}{}, f.h.Edit(ctx, id, text, version) })
+	return err
+}

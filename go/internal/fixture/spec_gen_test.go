@@ -16,7 +16,7 @@ import (
 //
 //	func newTestHandler() Handler
 
-const specHash = "15303250295375480424"
+const specHash = "3873726163628098468"
 
 func TestSpec(t *testing.T) {
 	m := lgs.StartModel(t, lgs.ModelPath("FIXTURE_MODEL", "../../../lean/.lake/build/bin", "fixture-model"), specHash)

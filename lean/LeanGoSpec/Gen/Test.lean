@@ -26,9 +26,16 @@ def newFn (name : String) : String :=
   | [pkg, ty] => s!"{pkg}.New{ty}"
   | _ => s!"New{name}"
 
+/-- Whether the answers carry values later arguments are drawn from: ids, or
+`Echo` values. The tests then record what each answer shows (`refs.SeenIn`). -/
+def answersFeedArgs (info : ServiceInfo) : Bool :=
+  info.collected.decls.any fun
+    | .id .. | .echo _ => true
+    | _ => false
+
 def findDecl (info : ServiceInfo) (goName : String) : Option GoDecl :=
   info.collected.decls.find? fun
-    | .entity _ n .. | .enum _ n .. | .struct _ n .. | .id _ n => n == goName
+    | .entity _ n .. | .enum _ n .. | .struct _ n .. | .id _ n | .echo n => n == goName
 
 def drawPrim (ty : GoTy) (hi : Nat) (label : String) : Except String String :=
   match ty with
@@ -47,6 +54,7 @@ partial def drawExpr (info : ServiceInfo) (ty : GoTy) (label : String) : Except 
   | .named n =>
     match findDecl info n with
     | some (.id target _) => .ok s!"lgs.DrawRef[{n}](t, refs, {goString target.toString}, {label})"
+    | some (.echo _) => .ok s!"lgs.DrawEcho[{n}](t, refs, {label})"
     | _ => .ok s!"{drawFn n}(t, refs, {label})"
   | .slice e => do
     .ok s!"lgs.DrawList(t, {label}, func(t *rapid.T, label string) ({e.render}, any, bool) \{ return {← drawExpr info e "label"} })"
@@ -115,7 +123,7 @@ def renderDraw (info : ServiceInfo) : GoDecl → Except String String
   | .enum _ name _ pre ctors =>
     let vals := ", ".intercalate (ctors.map fun (c, _, _) => s!"{pre}{goName c}").toList
     .ok s!"func {drawFn name}(t *rapid.T, refs *lgs.Refs, label string) ({name}, any, bool) \{\n\tv := rapid.SampledFrom([]{name}\{{vals}}).Draw(t, label)\n\treturn v, string(v), true\n}\n\n"
-  | .id .. => .ok ""
+  | .id .. | .echo _ => .ok ""
 
 /-- The drawers a set of types needs, dependencies included. -/
 partial def drawersFor (info : ServiceInfo) (tys : Array GoTy) (acc : Array String) : Array String :=
@@ -237,7 +245,7 @@ def renderSpecTest (info : ServiceInfo) (src : Name) (pkg : String) (model : Mod
       -- A spec that allows more than one answer checks the Handler's answer.
       let compare := if info.checked then "Observe" else "Check"
       out := out ++ s!"\t\t\t\tgot, err := {call}\n\t\t\t\tlgs.{compare}[{info.error}](t, m, op, got, err)\n"
-      if hasIds then
+      if answersFeedArgs info then
         out := out ++ "\t\t\t\tif err == nil {\n\t\t\t\t\trefs.SeenIn(got)\n\t\t\t\t}\n"
     out := out ++ "\t\t\t},\n"
   out := out ++ "\t\t})\n\t})\n}\n\n"

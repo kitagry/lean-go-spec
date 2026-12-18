@@ -12,6 +12,7 @@ code. The [tutorial](tutorial.md) walks through a first service.
 - [The codegen](#the-codegen)
 - [Systems](#systems)
 - [HTTP](#http)
+- [Values the server makes](#values-the-server-makes)
 - [An existing HTTP API](#an-existing-http-api)
 - [Limitations](#limitations)
 - [Renaming](#renaming)
@@ -81,6 +82,7 @@ codegen rejects any other rule and names the field.
 | `List α`, `Option α` | `[]T`, `*T` |
 | `Optional α` | `Optional[T]` (`Val`, `Set`), generated in the package that uses it |
 | `Ref α` | `<α>ID` (`uint32`) |
+| `Echo` | `Echo` (a `string` type), generated in the package that uses it (a caller takes its callee's, if the callee has one) |
 | entity | a struct with unexported fields, `New<T>(...) (T, error)`, a getter per field |
 | inductive whose constructors take no arguments | a `string` type with a constant per constructor |
 | other structure | a struct |
@@ -288,6 +290,24 @@ JSON object keyed by their Lean names, decoded as in [JSON](#json).
 | `{"error":"<another error of the spec>"}` | 422 |
 | `{"protocolError":"..."}`: a malformed request | 400 (413 for a body over 1 MiB) |
 | `{"internalError":"..."}`: the Handler failed outside the spec | 500 |
+
+## Values the server makes
+
+A version, a token or an ETag is made by the server, and a client sends it back
+as it got it. The spec cannot predict it, so it is an `Echo` (a string on the
+wire) that the spec learns from an answer:
+
+- the operation that answers it takes it as its choice (`Choice`), and
+  `reveal` reads it from the answer; `stepWith` says which values are allowed
+  (any the row has not had, say) and keeps the value in the state;
+- an argument of type `Echo` is compared with what the state keeps;
+- `candidates` names a value the spec makes up (`v0`, `v1`, ...) for the hunt,
+  whose `Echo` arguments are drawn from `v0`, `v1`, `v2` and `""`.
+
+The Go tests draw an `Echo` argument, seven times in eight, from the values
+answers showed in the same case, else a string none showed (a stale or made-up
+value). `lean/LeanGoSpecTest/Notes.lean` has a version that `get` shows and
+`edit` takes back, failing with `conflict` unless it is the current one.
 
 ## An existing HTTP API
 

@@ -297,6 +297,13 @@ def renderDecl (errorType : String) : GoDecl → String
     let fs := String.join (fields.map fun f => s!"\t{f.go} {f.ty.render} `json:{f.jsonTag}`\n").toList
     s!"// {name} is {lean}.\n" ++ (if doc.isSome then "//\n" ++ comment doc else "") ++
       s!"type {name} struct \{\n{fs}}\n\n" ++ renderStructDecode name fields
+  | .echo name =>
+    s!"// {name} is a value the server makes and a client sends back as it got it\n" ++
+      "// (LeanGoSpec.Echo): a version, a token.\n" ++
+      s!"type {name} string\n\n" ++
+      "// EchoValue marks it for the test library, which draws Echo arguments from the\n" ++
+      "// ones answers showed.\n" ++
+      s!"func (e {name}) EchoValue() string \{ return string(e) }\n\n"
   | .id target name =>
     s!"// {name} points at one {target} (LeanGoSpec.Ref). Ids are numbered from 0 in creation order.\ntype {name} uint32\n\n" ++
       s!"func (x *{name}) UnmarshalJSON(b []byte) error \{\n\tn, err := decodeNat(jsontext.Value(b), {goString name}, math.MaxUint32)\n\tif err != nil \{\n\t\treturn err\n\t}\n\t*x = {name}(n)\n\treturn nil\n}\n\n"

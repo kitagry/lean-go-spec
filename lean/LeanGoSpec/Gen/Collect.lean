@@ -127,10 +127,12 @@ inductive GoDecl where
       (ctors : Array (String × String × Option String))
   | struct (lean : Name) (name : String) (doc : Option String) (fields : Array GoField)
   | id (target : Name) (name : String)
+  /-- `LeanGoSpec.Echo`, declared once in the package that uses it. -/
+  | echo (name : String)
   deriving Inhabited, Repr
 
 def GoDecl.goName : GoDecl → String
-  | .entity _ n .. | .enum _ n .. | .struct _ n .. | .id _ n => n
+  | .entity _ n .. | .enum _ n .. | .struct _ n .. | .id _ n | .echo n => n
 
 /-- One operation: a Handler method. `resp` is `none` for `Unit`. -/
 structure GoOp where
@@ -226,6 +228,11 @@ partial def goType (e : Expr) : GenM GoTy := do
   | (``List, #[a]) => return .slice (← goValueType a "a List's element")
   | (``Option, #[a]) => return .ptr (← goValueType a "an Option's value")
   | (``LeanGoSpec.Optional, #[a]) => return .optional "" (← goValueType a "an Optional's value")
+  | (``LeanGoSpec.Echo, #[]) =>
+    let name ← qualifyExternal ``LeanGoSpec.Echo "Echo"
+    unless (← get).seen.contains ``LeanGoSpec.Echo do
+      modify fun s => { s with seen := s.seen.insert ``LeanGoSpec.Echo, decls := s.decls.push (.echo name) }
+    return .named name
   | (``LeanGoSpec.Ref, #[a]) =>
     let .const target _ := a.getAppFn | throwError "Ref of a type that is not a constant: {a}"
     let name ← qualifyExternal (`Ref ++ target) (goName target.getString! ++ "ID")
@@ -347,6 +354,9 @@ def checkNames (c : Collected) : MetaM Unit := do
       top := top.push (toString lean, name)
       top := top ++ ctors.map fun (ctor, _, _) => (s!"{lean}.{ctor}", s!"{pre}{goName ctor}")
     | .id target name => top := top.push (s!"Ref {target}", name)
+    | .echo name => top := top.push ("LeanGoSpec.Echo", name)
+  -- Generated beside the types when the spec uses it (`optionalType`).
+  top := top.push ("LeanGoSpec.Optional", "Optional")
   checkUnique "the package" top
 
 structure ServiceInfo where

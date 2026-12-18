@@ -97,6 +97,9 @@ drops and a comma, so rules and steps on them are reached. -/
 instance : HuntGen String :=
   ⟨fun _ => genElement #["", "a", "あ", " ", " a", "a,b"] (by decide), fun _ s => s⟩
 instance : HuntGen Unit := ⟨fun _ => return (), fun _ u => u⟩
+/-- The values a spec's `candidates` make up for an `Echo` are its business; a
+spec that numbers them `v0`, `v1`, ... has its arguments drawn among them. -/
+instance : HuntGen Echo := ⟨fun _ => genElement #[⟨"v0"⟩, ⟨"v1"⟩, ⟨"v2"⟩, ⟨""⟩] (by decide), fun _ e => e⟩
 
 instance [HuntGen α] : HuntGen (List α) where
   genWith rows := do (List.range (← genNatUpTo 2)).mapM fun _ => HuntGen.genWith rows
@@ -431,9 +434,9 @@ where
   /-- `path`: the types being visited, so a recursive type is an error instead of a loop. -/
   go (ty : Expr) (path : List Name) (acc : Array Name) : MetaM (Array Name) := do
     match ty.getAppFnArgs with
-    | (``Ref, _) | (``Nat, _) | (``Int, _) | (``String, _) | (``Bool, _) | (``PUnit, _)
+    | (``Ref, _) | (``Nat, _) | (``Int, _) | (``String, _) | (``Bool, _) | (``PUnit, _) | (``Echo, _)
     | (``Unit, _) => return acc
-    | (``List, #[a]) | (``Option, #[a]) => go a path acc
+    | (``List, #[a]) | (``Option, #[a]) | (``Optional, #[a]) => go a path acc
     | (n, #[]) =>
       if acc.contains n then return acc
       if path.contains n then throwError "derive_hunt_gens: {n} is recursive"

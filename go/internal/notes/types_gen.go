@@ -288,17 +288,26 @@ func (x *NoteID) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// Echo is a value the server makes and a client sends back as it got it
+// (LeanGoSpec.Echo): a version, a token.
+type Echo string
+
+// EchoValue marks it for the test library, which draws Echo arguments from the
+// ones answers showed.
+func (e Echo) EchoValue() string { return string(e) }
+
 // NoteView is Notes.NoteView.
 type NoteView struct {
-	ID    NoteID           `json:"id"`
-	Text  string           `json:"text"`
-	Title Optional[string] `json:"title,omitzero"`
-	Tags  []string         `json:"tags"`
-	Read  bool             `json:"read"`
+	ID      NoteID           `json:"id"`
+	Text    string           `json:"text"`
+	Title   Optional[string] `json:"title,omitzero"`
+	Tags    []string         `json:"tags"`
+	Read    bool             `json:"read"`
+	Version Echo             `json:"version"`
 }
 
 func (x *NoteView) UnmarshalJSON(b []byte) error {
-	m, err := decodeObject(b, "NoteView", "id", "text", "title", "tags", "read")
+	m, err := decodeObject(b, "NoteView", "id", "text", "title", "tags", "read", "version")
 	if err != nil {
 		return err
 	}
@@ -357,6 +366,15 @@ func (x *NoteView) UnmarshalJSON(b []byte) error {
 			return err
 		}
 	}
+	{
+		raw, err := decodeKey(m, "NoteView", "version")
+		if err != nil {
+			return err
+		}
+		if err := decodeNotNull(raw, "NoteView.version", &v.Version); err != nil {
+			return err
+		}
+	}
 	*x = v
 	return nil
 }
@@ -367,6 +385,7 @@ type Err string
 const (
 	ErrInvalidInput Err = "invalidInput"
 	ErrNotFound     Err = "notFound"
+	ErrConflict     Err = "conflict"
 )
 
 func (e Err) Error() string { return string(e) }
@@ -377,7 +396,7 @@ func (e *Err) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	switch v := Err(s); v {
-	case ErrInvalidInput, ErrNotFound:
+	case ErrInvalidInput, ErrNotFound, ErrConflict:
 		*e = v
 		return nil
 	}

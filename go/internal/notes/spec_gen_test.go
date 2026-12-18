@@ -16,7 +16,7 @@ import (
 //
 //	func newTestHandler() Handler
 
-const specHash = "12979800162322985677"
+const specHash = "1153892773134613912"
 
 func TestSpec(t *testing.T) {
 	m := lgs.StartModel(t, lgs.ModelPath("NOTES_MODEL", "../../../lean/.lake/build/bin", "notes-model"), specHash)
@@ -36,7 +36,7 @@ func TestSpec(t *testing.T) {
 					return
 				}
 				got, err := h.Add(ctx, text, title, tags)
-				lgs.Check[Err](t, m, op, got, err)
+				lgs.Observe[Err](t, m, op, got, err)
 				if err == nil {
 					refs.SeenIn(got)
 				}
@@ -45,7 +45,7 @@ func TestSpec(t *testing.T) {
 				id, idRaw, _ := lgs.DrawRef[NoteID](t, refs, "Notes.Note", "id")
 				op := lgs.Op("get", "id", idRaw)
 				got, err := h.Get(ctx, id)
-				lgs.Check[Err](t, m, op, got, err)
+				lgs.Observe[Err](t, m, op, got, err)
 				if err == nil {
 					refs.SeenIn(got)
 				}
@@ -53,10 +53,21 @@ func TestSpec(t *testing.T) {
 			"next": func(t *rapid.T) {
 				op := lgs.Op("next")
 				got, err := h.Next(ctx)
-				lgs.Check[Err](t, m, op, got, err)
+				lgs.Observe[Err](t, m, op, got, err)
 				if err == nil {
 					refs.SeenIn(got)
 				}
+			},
+			"edit": func(t *rapid.T) {
+				id, idRaw, _ := lgs.DrawRef[NoteID](t, refs, "Notes.Note", "id")
+				text, textRaw, textOK := drawText(t, refs, "text")
+				version, versionRaw, versionOK := lgs.DrawEcho[Echo](t, refs, "version")
+				op := lgs.Op("edit", "id", idRaw, "text", textRaw, "version", versionRaw)
+				if !(textOK && versionOK) {
+					lgs.ExpectInvalid(t, m, op)
+					return
+				}
+				lgs.Observe[Err](t, m, op, nil, h.Edit(ctx, id, text, version))
 			},
 		})
 	})

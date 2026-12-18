@@ -163,7 +163,7 @@ def renderHTTPTest (info : ServiceInfo) (src : Name) (pkg : String) (model : Mod
       "\t\tif !ok {\n\t\t\tt.Skip(\"the config breaks its rules\")\n\t\t}\n" ++
       "\t\trefs.SeenCounts(m.Reset(t, configRaw))\n\t\tsrv := NewHTTPHandler(newTestHandler(config))\n"
   | none => out := out ++ "\t\trefs.SeenCounts(m.Reset(t, nil))\n\t\tsrv := NewHTTPHandler(newTestHandler())\n"
-  out := out ++ (← renderHTTPCases info (values := true) (seen := hasIds))
+  out := out ++ (← renderHTTPCases info (values := true) (seen := answersFeedArgs info))
   -- The drawers and refTables are the spec test's (spec_gen_test.go, same package).
   return header src pkg ["testing", lgsPath, "pgregory.net/rapid"] ++ out
 

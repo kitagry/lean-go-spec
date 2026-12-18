@@ -190,7 +190,7 @@ def renderRouteRequests (info : ServiceInfo) (routes : RoutesInfo) (model : Mode
       s!"\t\t\t\tc := lgs.RouteCase\{Tag: {goString tag}, Method: {goString r.method}, Path: {path}, PathArgs: {pathArgs}, Body: {body}{idKeysField}, OK: {r.statuses}}\n"
     cases := cases + 1
     let check := s!"lgs.CheckRoute[{info.error}, {resp}](t, m, rc, c, {!info.checked})"
-    if hasIds && op.resp.isSome then
+    if answersFeedArgs info && op.resp.isSome then
       out := out ++ s!"\t\t\t\tif got, ok := {check}; ok \{\n\t\t\t\t\trefs.SeenIn(got)\n\t\t\t\t}\n"
     else
       out := out ++ s!"\t\t\t\t{check}\n"

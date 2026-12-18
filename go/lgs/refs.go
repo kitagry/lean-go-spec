@@ -2,6 +2,7 @@ package lgs
 
 import (
 	"reflect"
+	"slices"
 	"strconv"
 
 	"pgregory.net/rapid"
@@ -13,12 +14,14 @@ type Refs struct {
 	n map[string]uint32
 	// strs are the strings drawn so far in this case, drawn again now and then.
 	strs []string
+	// echoes are the Echo values answers showed, for Echo arguments.
+	echoes []string
 	// tables maps the generated id types to their tables, for SeenIn.
 	tables map[reflect.Type]string
 }
 
-// NewRefs tracks the id types of tables. A zero Refs tracks only what Seen
-// and SeenCounts tell it.
+// NewRefs tracks the id types of tables. A zero Refs tracks no id but what
+// Seen and SeenCounts tell it (SeenIn still records Echo values).
 func NewRefs(tables map[reflect.Type]string) *Refs { return &Refs{tables: tables} }
 
 // Seen records that id of table exists.
@@ -42,11 +45,11 @@ func (r *Refs) SeenCounts(counts map[string]uint32) {
 // SeenIn records every id inside v: an answer may carry ids in a view, a
 // list or a structure, not only as the value it returns.
 func (r *Refs) SeenIn(v any) {
-	if len(r.tables) == 0 {
-		return
-	}
 	r.walk(reflect.ValueOf(v))
 }
+
+// echoer is the generated Echo type (LeanGoSpec.Echo).
+var echoer = reflect.TypeFor[interface{ EchoValue() string }]()
 
 func (r *Refs) walk(v reflect.Value) {
 	if !v.IsValid() {
@@ -55,6 +58,12 @@ func (r *Refs) walk(v reflect.Value) {
 	if table, ok := r.tables[v.Type()]; ok {
 		// Uint, not Interface: the id may sit in an unexported entity field.
 		r.Seen(table, uint32(v.Uint()))
+		return
+	}
+	if v.Kind() == reflect.String && v.Type().Implements(echoer) {
+		if e := v.String(); !slices.Contains(r.echoes, e) {
+			r.echoes = append(r.echoes, e)
+		}
 		return
 	}
 	switch v.Kind() {
@@ -89,6 +98,18 @@ func (r *Refs) Count(table string) uint32 { return r.n[table] }
 func DrawRef[T ~uint32](t *rapid.T, r *Refs, table, label string) (T, any, bool) {
 	id := r.Draw(t, table, label)
 	return T(id), id, true
+}
+
+// DrawEcho draws an Echo argument: seven times in eight one an answer showed
+// (if any), else a string no answer showed (a stale or made-up value).
+func DrawEcho[E ~string](t *rapid.T, r *Refs, label string) (E, any, bool) {
+	// The last value picks a made-up one: rapid shrinks toward a seen value.
+	if len(r.echoes) > 0 && rapid.IntRange(0, 7).Draw(t, label+".made") != 7 {
+		e := rapid.SampledFrom(r.echoes).Draw(t, label)
+		return E(e), e, true
+	}
+	e := r.DrawString(t, label, -1)
+	return E(e), e, true
 }
 
 // maxList is how long a drawn list gets, as the Lean hunt's generator (0..2).

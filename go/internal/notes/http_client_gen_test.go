@@ -21,7 +21,7 @@ func newHTTPClient(baseURL string) Handler {
 type routeHandler struct{ rc lgs.RouteClient }
 
 var routeShape = lgs.RouteShape{
-	Errors:       map[int]string{400: "invalidInput", 404: "notFound"},
+	Errors:       map[int]string{400: "invalidInput", 404: "notFound", 409: "conflict"},
 	Renames:      map[string]string{},
 	Options:      json.WithMarshalers(json.JoinMarshalers(json.MarshalToFunc(func(enc *jsontext.Encoder, v NoteID) error { return lgs.WriteShiftedID(enc, v, 1) }))),
 	IDBase:       1,
@@ -55,4 +55,8 @@ func (x *routeHandler) Next(ctx context.Context) (*NoteID, error) {
 	var out *NoteID
 	err := lgs.CallRoute[Err](ctx, x.rc, "POST", "/notes/next", map[string]any{}, lgs.Statuses{OK: 200, Empty: 204}, &out)
 	return out, err
+}
+
+func (x *routeHandler) Edit(ctx context.Context, id NoteID, text Text, version Echo) error {
+	return lgs.CallRoute[Err](ctx, x.rc, "PUT", "/notes/"+routePathArg(id), map[string]any{"text": text, "version": version}, lgs.Statuses{OK: 200}, nil)
 }

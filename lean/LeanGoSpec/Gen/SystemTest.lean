@@ -176,7 +176,7 @@ def renderSystemTest (info : ServiceInfo) (sys : SystemInfo) (src : Name) (pkg :
     match op.resp with
     | none => out := out ++ s!"\t\t\t\tlgs.SpecErr[{info.error}](t, {call})\n"
     | some _ =>
-      if hasIds then
+      if answersFeedArgs info then
         out := out ++ s!"\t\t\t\tgot, err := {call}\n\t\t\t\tlgs.SpecErr[{info.error}](t, err)\n" ++
           "\t\t\t\tif err == nil {\n\t\t\t\t\trefs.SeenIn(got)\n\t\t\t\t}\n"
       else

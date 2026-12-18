@@ -8,3 +8,4 @@ import LeanGoSpecTest.System
 import LeanGoSpecTest.Choice
 import LeanGoSpecTest.Notes
 import LeanGoSpecTest.Strings
+import LeanGoSpecTest.Echo

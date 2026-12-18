@@ -31,6 +31,19 @@ instance : Api (Ref α) where
     let n : Nat ← Api.dec j
     if n < 2 ^ 32 then return ⟨n⟩ else throw (.invalid s!"{n} does not fit an id (uint32)")
 
+/-- A value the server makes (a version, a token) that a client sends back as
+it got it. The spec does not predict it: an operation that answers one takes
+it as a choice (`Service.reveal` reads it from the answer) and keeps it in
+its state; an argument of type `Echo` compares with what it kept. The Go tests
+draw an `Echo` argument from the ones answers showed. On the wire, a string. -/
+structure Echo where
+  val : String
+  deriving Repr, DecidableEq, BEq, Inhabited
+
+instance : Api Echo where
+  enc e := toJson e.val
+  dec j := (⟨·⟩) <$> (Api.dec j : Except DecodeError String)
+
 structure Table (α : Type) where
   rows : List α
   deriving Repr
