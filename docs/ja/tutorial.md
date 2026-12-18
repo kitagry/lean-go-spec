@@ -15,6 +15,7 @@ tickets-demo/
   lean-toolchain
   lakefile.toml
   go.mod
+  .gitignore              .lake/ (lake's clones and builds)
   tickets/
     Tickets.lean          the spec
     Tickets/Main.lean     the spec as a reference model (a command the Go tests run)
@@ -53,6 +54,12 @@ root = "Tickets.Main"
 ```
 
 (ローカルに clone したものを使う場合は、`git`・`subDir`・`rev` の代わりに `path = "../lean-go-spec/lean"` と書きます。)
+
+`.gitignore` で、lake が clone したものとビルドの成果物を git の管理から外します:
+
+```
+.lake/
+```
 
 ## 2. 仕様
 
@@ -213,7 +220,7 @@ codegen は仕様から Go の型、`Handler` interface、テストを生成し�
 ```
 module example.com/tickets
 
-go 1.27.3
+go 1.27
 ```
 
 生成されたテストは、ライブラリ `github.com/kitagry/lean-go-spec/go` と、property-based testing のライブラリ [rapid](https://github.com/flyingmutant/rapid) を使います。生成のあとに `go mod tidy` を実行すると、両方が追加されます。(ローカルに clone したものを使う場合は、`require github.com/kitagry/lean-go-spec/go v0.0.0` と `replace github.com/kitagry/lean-go-spec/go => ../lean-go-spec/go` を追加します。)

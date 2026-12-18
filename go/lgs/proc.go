@@ -6,8 +6,10 @@ import (
 	"bufio"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,8 +36,20 @@ type Proc struct {
 	out *bufio.Scanner
 }
 
+// RequireModelEnv, set to 1, makes a test fail instead of skipping when the
+// reference model is not built: for CI that has Lean.
+const RequireModelEnv = "LGS_REQUIRE_MODEL"
+
+// Start runs the model at path. Without the model (a CI job with Go only) the
+// test is skipped, unless RequireModelEnv is 1.
 func Start(t testing.TB, path string) *Proc {
 	t.Helper()
+	// LookPath, as exec.Command does: <NAME>_MODEL may name a command on PATH.
+	_, err := exec.LookPath(path)
+	missing := errors.Is(err, fs.ErrNotExist) || errors.Is(err, exec.ErrNotFound)
+	if missing && os.Getenv(RequireModelEnv) != "1" {
+		t.Skipf("no reference model at %s: run `go generate` (which runs `lake build`) to test against it; %s=1 fails instead", path, RequireModelEnv)
+	}
 	cmd := exec.Command(path)
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()

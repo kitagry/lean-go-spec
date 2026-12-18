@@ -1,6 +1,6 @@
 module github.com/kitagry/lean-go-spec/go
 
-go 1.27.3
+go 1.27
 
 require (
 	github.com/google/go-cmp v0.7.0

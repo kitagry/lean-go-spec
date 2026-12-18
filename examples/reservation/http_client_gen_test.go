@@ -38,24 +38,24 @@ func routePathArg(v any) string {
 
 func (x *routeHandler) Create(ctx context.Context, seats Seats) (ReservationID, error) {
 	var out ReservationID
-	err := lgs.CallRoute[APIError](ctx, x.rc, "POST", "/reservations", map[string]any{"seats": seats}, 201, &out)
+	err := lgs.CallRoute[APIError](ctx, x.rc, "POST", "/reservations", map[string]any{"seats": seats}, lgs.Statuses{OK: 201}, &out)
 	return out, err
 }
 
 func (x *routeHandler) Confirm(ctx context.Context, id ReservationID) error {
-	return lgs.CallRoute[APIError](ctx, x.rc, "POST", "/reservations/"+routePathArg(id)+"/confirm", map[string]any{}, 200, nil)
+	return lgs.CallRoute[APIError](ctx, x.rc, "POST", "/reservations/"+routePathArg(id)+"/confirm", map[string]any{}, lgs.Statuses{OK: 200}, nil)
 }
 
 func (x *routeHandler) Cancel(ctx context.Context, id ReservationID) error {
-	return lgs.CallRoute[APIError](ctx, x.rc, "POST", "/reservations/"+routePathArg(id)+"/cancel", map[string]any{}, 200, nil)
+	return lgs.CallRoute[APIError](ctx, x.rc, "POST", "/reservations/"+routePathArg(id)+"/cancel", map[string]any{}, lgs.Statuses{OK: 200}, nil)
 }
 
 func (x *routeHandler) Refund(ctx context.Context, id ReservationID) error {
-	return lgs.CallRoute[APIError](ctx, x.rc, "POST", "/reservations/"+routePathArg(id)+"/refund", map[string]any{}, 200, nil)
+	return lgs.CallRoute[APIError](ctx, x.rc, "POST", "/reservations/"+routePathArg(id)+"/refund", map[string]any{}, lgs.Statuses{OK: 200}, nil)
 }
 
 func (x *routeHandler) Get(ctx context.Context, id ReservationID) (ReservationView, error) {
 	var out ReservationView
-	err := lgs.CallRoute[APIError](ctx, x.rc, "GET", "/reservations/"+routePathArg(id), nil, 200, &out)
+	err := lgs.CallRoute[APIError](ctx, x.rc, "GET", "/reservations/"+routePathArg(id), nil, lgs.Statuses{OK: 200}, &out)
 	return out, err
 }

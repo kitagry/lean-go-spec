@@ -30,6 +30,9 @@ structure Route where
   path : String
   /-- The status of a success. Its body is the answer, or nothing for `Unit`. -/
   ok : Nat := 200
+  /-- For an `Option` answer: the status, with no body, that answers `none`
+  (a 204, say). Without it, `none` is `null` with the `ok` status. -/
+  empty : Option Nat := none
 
 /-- A service's HTTP API. -/
 structure Routes where

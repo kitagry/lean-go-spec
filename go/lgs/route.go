@@ -98,11 +98,19 @@ func (rc RouteClient) do(ctx context.Context, method, path string, body any) (re
 	return resp, sent, got, err
 }
 
+// Statuses are the statuses of a route's successes: OK with the answer as its
+// body, and Empty (0 for none) with no body, for an answer that is none.
+type Statuses struct {
+	OK    int
+	Empty int
+}
+
 // CallRoute calls the route method path (body is the JSON body, nil for none)
 // and decodes the answer into out (nil when the operation answers nothing). A
-// status of the route's ok answers out; a status of an error of the spec is
-// that error as an E; any other status is an error outside the spec.
-func CallRoute[E APIError](ctx context.Context, rc RouteClient, method, path string, body map[string]any, ok int, out any) error {
+// status of the route's ok answers out, its empty status answers none (out is
+// zeroed); a status of an error of the spec is that error as an E; any other
+// status is an error outside the spec.
+func CallRoute[E APIError](ctx context.Context, rc RouteClient, method, path string, body map[string]any, ok Statuses, out any) error {
 	// A nil map in an any is not nil: a route without a body must send none.
 	var reqBody any
 	if body != nil {
@@ -113,9 +121,20 @@ func CallRoute[E APIError](ctx context.Context, rc RouteClient, method, path str
 		return err
 	}
 	switch name, isErr := rc.Shape.Errors[resp.StatusCode]; {
-	case resp.StatusCode == ok:
+	case ok.Empty != 0 && resp.StatusCode == ok.Empty:
+		if len(b) != 0 {
+			return fmt.Errorf("%s %s: %d has a body, but it answers none: %s", method, path, resp.StatusCode, b)
+		}
+		if out != nil {
+			reflect.ValueOf(out).Elem().SetZero()
+		}
+		return nil
+	case resp.StatusCode == ok.OK:
 		if out == nil {
 			return nil
+		}
+		if ok.Empty != 0 && isNull(b) {
+			return fmt.Errorf("%s %s: %d null, but the route answers none with %d", method, path, resp.StatusCode, ok.Empty)
 		}
 		if err := rc.Shape.decode(b, out); err != nil {
 			return fmt.Errorf("%s %s: %d %s: %w", method, path, resp.StatusCode, b, err)
@@ -127,6 +146,10 @@ func CallRoute[E APIError](ctx context.Context, rc RouteClient, method, path str
 		return fmt.Errorf("%s %s: unexpected status %d: %s", method, path, resp.StatusCode, b)
 	}
 }
+
+// isNull reports whether b is the JSON null: an Option's none when the route
+// has no empty status.
+func isNull(b []byte) bool { return string(bytes.TrimSpace(b)) == "null" }
 
 // decode reads the server's answer b into out (a pointer), with the spec's
 // key names and ids.
@@ -231,7 +254,7 @@ type RouteCase struct {
 	// IDKeys are the keys of Body that hold an id: the model reads them from 0,
 	// the server from the Shape's IDBase.
 	IDKeys []string
-	OK     int
+	OK     Statuses
 }
 
 // CheckRoute sends c to the server and the same operation to the model, and
@@ -273,11 +296,20 @@ func CheckRoute[E APIError, T any](t *rapid.T, m *Model, rc RouteClient, c Route
 	name, isErr := rc.Shape.Errors[resp.StatusCode]
 	_, unit := any(zero).(struct{})
 	switch {
-	case resp.StatusCode == c.OK:
+	case c.OK.Empty != 0 && resp.StatusCode == c.OK.Empty:
+		if len(got) != 0 {
+			fail("the route's empty status has a body")
+		}
+		// none: the zero answer (a nil pointer).
+		out = map[string]any{"ok": nil}
+	case resp.StatusCode == c.OK.OK:
 		// An operation without an answer (T is struct{}) has no body to read.
 		if unit {
 			out = map[string]any{"ok": nil}
 			break
+		}
+		if c.OK.Empty != 0 && isNull(got) {
+			fail(fmt.Sprintf("none answered as null, but the route answers it with %d", c.OK.Empty))
 		}
 		if err := rc.Shape.decode(got, &answer); err != nil {
 			fail(err.Error())

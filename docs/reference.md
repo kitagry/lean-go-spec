@@ -28,7 +28,7 @@ A `Service` (in `LeanGoSpec.Core`) bundles a spec:
 | `Op`, `Resp : Op → Type` | The operations and the result type of each. A `Unit` result is a Go method that returns only an `error` |
 | `Error` | The errors of the spec. Needs an `invalidInput` constructor |
 | `init : Config → State`, `step : State → (op : Op) → Except Error (State × Resp op)` | The model. An error leaves the state unchanged |
-| `invariants : List (Inv State)` | Checked by the hole hunt after every step; `inv "name" (fun s => ...)` |
+| `invariants : List (Inv State)` | Checked by the hole hunt after every step; `inv "name" (fun s => ...)`. `inv ... (huntOnly := true)` is left to the hunt: the Go tests do not check it (a known behaviour the hunt should keep showing) |
 | `tables` | The size of each `Table` field of the state. Derived; you do not write it |
 
 Mark the service with `@[api_service]` for the codegen. Every type that `Config`,
@@ -195,7 +195,8 @@ func newTestHandler(inventory InventoryClient, payment PaymentClient) Handler  /
 
 The tests find a model in the lake package's `.lake/build/bin`, by its path
 from the generated file; `<NAME>_MODEL` (the service name in capitals) points
-them elsewhere.
+them elsewhere. Without a built model (a CI job with Go only) the tests skip;
+`LGS_REQUIRE_MODEL=1` makes them fail instead.
 
 ## Systems
 
@@ -278,6 +279,9 @@ def routes : Routes where
   reset := some "/reset"               -- for -base-url
 ```
 
+A route of an `Option` answer may declare `empty := some 204`: that status,
+with no body, answers `none`.
+
 `{arg}` in a path is that argument; the others are the JSON body (a `GET` or a
 `DELETE` takes none). A success answers `ok` (200 by default) with the answer as
 its body; each error of the spec has its own status. You write, in a `_test.go`
@@ -332,9 +336,9 @@ The names a rename touches, all of them:
 | The lake packages | `lean/lakefile.toml` (`name`, the `lean-go-spec` executable), `examples/lakefile.toml` (`name`, `require`); the `lake-manifest.json` beside each, which `lake update` rewrites |
 | The Go module | `go/go.mod`, `examples/go.mod` (`require`, `replace`), the import paths in the examples' hand-written Go files, the package doc of `go/lgs/proc.go` |
 | The Lean library | the `LeanGoSpec` directory and module names, `import LeanGoSpec...` in specs |
-| The codegen command | `examples/gen.sh`, `go/internal/fixture/gen.go`, `go/internal/pick/gen.go`, the doc comment of `lean/LeanGoSpecGen.lean` |
+| The codegen command | `examples/gen.sh`, `go/internal/fixture/gen.go`, `go/internal/pick/gen.go`, `go/internal/notes/gen.go`, the doc comment of `lean/LeanGoSpecGen.lean` |
 | Generated Go files (`*_gen.go`, `*_gen_test.go`) | none to edit: `go generate` rewrites them from `Names.lean` |
-| Documents | `README.md`, `CONTRIBUTING.md`, `docs/tutorial.md`, this file. `docs/notes-ja/` is a record and keeps the old names |
+| Documents | `README.md`, `CONTRIBUTING.md`, `docs/tutorial.md`, `docs/ja/tutorial.md`, this file. `docs/notes-ja/` is a record and keeps the old names |
 
 `scripts/ci.sh` checks that the tool's name (`lean-go-spec`) appears nowhere else; the Lean
 library's name (`LeanGoSpec`) is in every spec's imports and is not checked.

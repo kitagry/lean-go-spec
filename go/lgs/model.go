@@ -121,8 +121,13 @@ func specError[E APIError](t *rapid.T, err error) *string {
 }
 
 func describe(r Reply) string {
-	if r.Error != nil {
+	switch {
+	case r.Error != nil:
 		return *r.Error
+	case r.ProtocolError != nil:
+		return "malformed: " + *r.ProtocolError
+	case r.Rejected != nil:
+		return "rejected: " + *r.Rejected
 	}
 	return string(r.OK)
 }

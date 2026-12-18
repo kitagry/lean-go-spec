@@ -10,7 +10,7 @@ import (
 	"github.com/kitagry/lean-go-spec/go/lgs"
 )
 
-const specHash = "14395362987263856626"
+const specHash = "12431348724023832012"
 
 // Model is Examples.Payment.service served by its Lean reference model, as a payment.Handler.
 // An error that is not the spec's means the model process misbehaved.

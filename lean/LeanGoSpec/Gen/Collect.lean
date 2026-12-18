@@ -50,7 +50,10 @@ def goKeywords : List String :=
 
 /-- A Lean field or argument name as a Go identifier (`type` → `type_`). -/
 def goParam (n : Name) : String :=
-  let s := goIdent n.toString
+  -- Initialisms as in Go's names (`cardId` → `cardID`), the first word kept lower.
+  let s := match camelWords (goIdent n.toString) with
+    | [] => ""
+    | w :: ws => w ++ String.join (ws.map fun w => if initialisms.contains w.toLower then w.toUpper else w)
   if goKeywords.contains s then s ++ "_" else s
 
 /-- `goParam n`, with `_` added when the generated code around it already uses

@@ -60,8 +60,11 @@ def _root_.Option.orThrow (o : Option α) (e : ε) : Except ε α :=
 structure Inv (σ : Type) where
   name : String
   holds : σ → Bool
+  /-- Only the hole hunt looks for it; the Go tests do not check it. For a known
+  behaviour the hunt should keep showing while the implementation has it. -/
+  huntOnly : Bool := false
 
-def inv (name : String) (holds : σ → Bool) : Inv σ := ⟨name, holds⟩
+def inv (name : String) (holds : σ → Bool) (huntOnly := false) : Inv σ := ⟨name, holds, huntOnly⟩
 
 end LeanGoSpec
 

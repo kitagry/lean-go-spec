@@ -71,3 +71,23 @@ def decodeReplies : List String := (replies Pick.service [
 #guard decodeReplies[2]! == "{\"error\":\"notFound\"}"
 
 end ServeTest
+
+namespace ServeTest
+
+/-! A hunt-only invariant: the hunt looks for it, the Go tests do not see it. -/
+
+-- The holey spec breaks it, and $observe does not report it.
+#guard (replies { Pick.withHoles { showHidden := true } with
+      invariants := [inv "P1 noHiddenShown" Pick.noHiddenShown (huntOnly := true)] } [
+    "{\"$reset\":null}",
+    "{\"$tag\":\"add\",\"hidden\":true}",
+    "{\"$observe\":{\"$tag\":\"next\"},\"out\":{\"ok\":0}}"]).getLast! ==
+  "{\"ok\":{\"broken\":[]}}"
+-- Without huntOnly, the same answer is reported.
+#guard (replies (Pick.withHoles { showHidden := true }) [
+    "{\"$reset\":null}",
+    "{\"$tag\":\"add\",\"hidden\":true}",
+    "{\"$observe\":{\"$tag\":\"next\"},\"out\":{\"ok\":0}}"]).getLast! ==
+  "{\"ok\":{\"broken\":[\"P1 noHiddenShown\"]}}"
+
+end ServeTest

@@ -89,29 +89,29 @@ func TestServerRequests(t *testing.T) {
 		t.Repeat(map[string]func(*rapid.T){
 			"create": func(t *rapid.T) {
 				_, seatsRaw, _ := drawSeats(t, refs, "seats")
-				c := lgs.RouteCase{Tag: "create", Method: "POST", Path: "/reservations", PathArgs: map[string]any{}, Body: lgs.MutateKnownKeys(t, map[string]any{"seats": seatsRaw}), OK: 201}
+				c := lgs.RouteCase{Tag: "create", Method: "POST", Path: "/reservations", PathArgs: map[string]any{}, Body: lgs.MutateKnownKeys(t, map[string]any{"seats": seatsRaw}), OK: lgs.Statuses{OK: 201}}
 				if got, ok := lgs.CheckRoute[APIError, ReservationID](t, m, rc, c, true); ok {
 					refs.SeenIn(got)
 				}
 			},
 			"confirm": func(t *rapid.T) {
 				_, idRaw, _ := lgs.DrawRef[ReservationID](t, refs, "Examples.Reservation.Reservation", "id")
-				c := lgs.RouteCase{Tag: "confirm", Method: "POST", Path: "/reservations/" + lgs.RawPathArg(idRaw, 1) + "/confirm", PathArgs: map[string]any{"id": idRaw}, Body: lgs.MutateKnownKeys(t, map[string]any{}), OK: 200}
+				c := lgs.RouteCase{Tag: "confirm", Method: "POST", Path: "/reservations/" + lgs.RawPathArg(idRaw, 1) + "/confirm", PathArgs: map[string]any{"id": idRaw}, Body: lgs.MutateKnownKeys(t, map[string]any{}), OK: lgs.Statuses{OK: 200}}
 				lgs.CheckRoute[APIError, struct{}](t, m, rc, c, true)
 			},
 			"cancel": func(t *rapid.T) {
 				_, idRaw, _ := lgs.DrawRef[ReservationID](t, refs, "Examples.Reservation.Reservation", "id")
-				c := lgs.RouteCase{Tag: "cancel", Method: "POST", Path: "/reservations/" + lgs.RawPathArg(idRaw, 1) + "/cancel", PathArgs: map[string]any{"id": idRaw}, Body: lgs.MutateKnownKeys(t, map[string]any{}), OK: 200}
+				c := lgs.RouteCase{Tag: "cancel", Method: "POST", Path: "/reservations/" + lgs.RawPathArg(idRaw, 1) + "/cancel", PathArgs: map[string]any{"id": idRaw}, Body: lgs.MutateKnownKeys(t, map[string]any{}), OK: lgs.Statuses{OK: 200}}
 				lgs.CheckRoute[APIError, struct{}](t, m, rc, c, true)
 			},
 			"refund": func(t *rapid.T) {
 				_, idRaw, _ := lgs.DrawRef[ReservationID](t, refs, "Examples.Reservation.Reservation", "id")
-				c := lgs.RouteCase{Tag: "refund", Method: "POST", Path: "/reservations/" + lgs.RawPathArg(idRaw, 1) + "/refund", PathArgs: map[string]any{"id": idRaw}, Body: lgs.MutateKnownKeys(t, map[string]any{}), OK: 200}
+				c := lgs.RouteCase{Tag: "refund", Method: "POST", Path: "/reservations/" + lgs.RawPathArg(idRaw, 1) + "/refund", PathArgs: map[string]any{"id": idRaw}, Body: lgs.MutateKnownKeys(t, map[string]any{}), OK: lgs.Statuses{OK: 200}}
 				lgs.CheckRoute[APIError, struct{}](t, m, rc, c, true)
 			},
 			"get": func(t *rapid.T) {
 				_, idRaw, _ := lgs.DrawRef[ReservationID](t, refs, "Examples.Reservation.Reservation", "id")
-				c := lgs.RouteCase{Tag: "get", Method: "GET", Path: "/reservations/" + lgs.RawPathArg(idRaw, 1), PathArgs: map[string]any{"id": idRaw}, Body: nil, OK: 200}
+				c := lgs.RouteCase{Tag: "get", Method: "GET", Path: "/reservations/" + lgs.RawPathArg(idRaw, 1), PathArgs: map[string]any{"id": idRaw}, Body: nil, OK: lgs.Statuses{OK: 200}}
 				if got, ok := lgs.CheckRoute[APIError, ReservationView](t, m, rc, c, true); ok {
 					refs.SeenIn(got)
 				}

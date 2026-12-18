@@ -43,11 +43,12 @@ fi
 for mod in go examples; do
   step "$mod: lint, test"
   # golangci-lint runs go vet (govet). examples/ has no config of its own.
-  (cd "$mod" && golangci-lint run --config "$root/go/.golangci.yml" ./... && go test ./...)
+  # A test without its model would skip; here the models are built, so it must not.
+  (cd "$mod" && golangci-lint run --config "$root/go/.golangci.yml" ./... && LGS_REQUIRE_MODEL=1 go test ./...)
 done
 
 step "the project's name appears only where docs/reference.md (Renaming) lists it"
-allowed='^(lean/LeanGoSpec/Gen/Names\.lean|lean/LeanGoSpecGen\.lean|lean/lakefile\.toml|lean/lake-manifest\.json|examples/lakefile\.toml|examples/lake-manifest\.json|examples/gen\.sh|examples/go\.mod|examples/.*\.go|go/go\.mod|go/lgs/proc\.go|go/internal/fixture/gen\.go|go/internal/pick/gen\.go|.*_gen(_test)?\.go|README\.md|CONTRIBUTING\.md|docs/.*|scripts/ci\.sh)$'
+allowed='^(lean/LeanGoSpec/Gen/Names\.lean|lean/LeanGoSpecGen\.lean|lean/lakefile\.toml|lean/lake-manifest\.json|examples/lakefile\.toml|examples/lake-manifest\.json|examples/gen\.sh|examples/go\.mod|examples/.*\.go|go/go\.mod|go/lgs/proc\.go|go/internal/fixture/gen\.go|go/internal/pick/gen\.go|go/internal/notes/gen\.go|.*_gen(_test)?\.go|README\.md|CONTRIBUTING\.md|docs/.*|scripts/ci\.sh)$'
 stray=$(git grep -l -e 'lean-go-spec' | grep -Ev "$allowed" || true)
 if [ -n "$stray" ]; then
   echo "the name is in files the Renaming list does not name:"

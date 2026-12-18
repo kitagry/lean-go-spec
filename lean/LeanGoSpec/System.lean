@@ -187,8 +187,8 @@ def tables : (cs : Callees gs) → cs.States → List (String × Nat)
 def invariants : (cs : Callees gs) → List (Inv cs.States)
   | .nil => []
   | .cons s rest =>
-    s.invariants.map (fun i => ⟨i.name, fun (st : s.State × rest.States) => i.holds st.1⟩) ++
-    rest.invariants.map (fun i => ⟨i.name, fun (st : s.State × rest.States) => i.holds st.2⟩)
+    s.invariants.map (fun i => { i with holds := fun (st : s.State × rest.States) => i.holds st.1 }) ++
+    rest.invariants.map (fun i => { i with holds := fun (st : s.State × rest.States) => i.holds st.2 })
 
 end Callees
 
@@ -473,12 +473,12 @@ def observed (w : World sys) : World sys := { w with obs := sys.observe.run w.ca
 `Obs` the sources cannot make breaks a pseudo-invariant, so a wrong `sources`
 shows. -/
 def allInvariants (sys : System) : List (Inv (World sys)) :=
-  sys.caller.invariants.map (fun i => ⟨i.name, fun w => i.holds w.caller⟩) ++
-  sys.callees.invariants.map (fun i => ⟨i.name, fun w => i.holds w.callees⟩) ++
-  [⟨"sources", fun w => w.obs.isOk⟩] ++
-  sys.invariants.map (fun i => ⟨i.name, fun w => match w.obs with
+  sys.caller.invariants.map (fun i => { i with holds := fun w => i.holds w.caller }) ++
+  sys.callees.invariants.map (fun i => { i with holds := fun w => i.holds w.callees }) ++
+  [⟨"sources", fun w => w.obs.isOk, false⟩] ++
+  sys.invariants.map (fun i => { i with holds := fun w => match w.obs with
     | .ok o => i.holds o
-    | .error _ => true⟩)
+    | .error _ => true })
 
 instance : Api Dir where
   enc | .req => "req" | .resp => "resp"

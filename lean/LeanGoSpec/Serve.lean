@@ -87,7 +87,8 @@ def handleObserve (svc : Service) (st : svc.State) (j : Json) : Option svc.State
       | .ok out =>
         match svc.check st op out with
         | some s' =>
-          let broken := svc.invariants.filter (!·.holds s') |>.map (·.name)
+          -- A hunt-only invariant is the hole hunt's alone.
+          let broken := svc.invariants.filter (fun i => !i.huntOnly && !i.holds s') |>.map (·.name)
           (some s', Json.mkObj [("ok", Json.mkObj [("broken", toJson broken)])])
         | none =>
           -- A spec with choices that lists no candidates for this operation

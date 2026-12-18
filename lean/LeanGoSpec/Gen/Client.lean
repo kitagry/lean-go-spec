@@ -20,6 +20,7 @@ structure RouteInfo where
   method : String
   path : String
   ok : Nat
+  empty : Option Nat
 
 structure RoutesInfo where
   decl : Name
@@ -46,10 +47,13 @@ def readPair (e : Expr) : MetaM (Expr × Expr) := do
 def readRoutes (routes : Name) : MetaM RoutesInfo := do
   let field (f : Name) := whnfD (mkApp (mkConst f) (mkConst routes))
   let rs ← (← readList (← field ``Routes.routes)).mapM fun r => do
-    let (``Route.mk, #[op, m, path, ok]) := (← whnfD r).getAppFnArgs
+    let (``Route.mk, #[op, m, path, ok, empty]) := (← whnfD r).getAppFnArgs
       | throwError "not a Route: {r}"
     let .const mName _ := (← whnfD m) | throwError "not a Method: {m}"
-    return ⟨← stringLit op, mName.getString!.toUpper, ← stringLit path, ← natLit ok⟩
+    let empty ← match (← whnfD empty).getAppFnArgs with
+      | (``Option.some, #[_, n]) => some <$> natLit n
+      | _ => pure none
+    return ⟨← stringLit op, mName.getString!.toUpper, ← stringLit path, ← natLit ok, empty⟩
   let errors ← (← readList (← field ``Routes.errors)).mapM fun p => do
     let (e, n) ← readPair p
     return (← stringLit e, ← natLit n)
@@ -94,6 +98,12 @@ def routeOf (routes : RoutesInfo) (op : GoOp) :
     | throw s!"{routes.decl} has no route for the operation {tag}"
   let inPath := op.args.filter fun a => (r.path.splitOn s!"\{{a.lean}}").length > 1
   return (r, inPath, op.args.filter fun a => !inPath.any (·.lean == a.lean))
+
+/-- The Go value of a route's success statuses. -/
+def RouteInfo.statuses (r : RouteInfo) : String :=
+  match r.empty with
+  | some e => s!"lgs.Statuses\{OK: {r.ok}, Empty: {e}}"
+  | none => s!"lgs.Statuses\{OK: {r.ok}}"
 
 /-- Whether a value of `ty` holds an id of this service. -/
 partial def containsId (info : ServiceInfo) : GoTy → Bool
@@ -170,7 +180,7 @@ def renderRouteRequests (info : ServiceInfo) (routes : RoutesInfo) (model : Mode
     -- The path from the raw arguments, as the model reads them.
     let path ← pathExpr r.path op.args fun a => s!"lgs.RawPathArg({testLocal a.lean}Raw, {shift a})"
     out := out ++ s!"\t\t\t{goString tag}: func(t *rapid.T) \{\n" ++ code ++
-      s!"\t\t\t\tc := lgs.RouteCase\{Tag: {goString tag}, Method: {goString r.method}, Path: {path}, PathArgs: {pathArgs}, Body: {body}{idKeysField}, OK: {r.ok}}\n"
+      s!"\t\t\t\tc := lgs.RouteCase\{Tag: {goString tag}, Method: {goString r.method}, Path: {path}, PathArgs: {pathArgs}, Body: {body}{idKeysField}, OK: {r.statuses}}\n"
     cases := cases + 1
     let check := s!"lgs.CheckRoute[{info.error}, {resp}](t, m, rc, c, {!info.checked})"
     if hasIds && op.resp.isSome then
@@ -190,7 +200,7 @@ def checkStatuses (routes : RoutesInfo) : Except String Unit := do
   for (e, n) in routes.errors do
     if seen.contains n then
       throw s!"{routes.decl}: status {n} names more than one error"
-    if let some r := routes.routes.find? (·.ok == n) then
+    if let some r := routes.routes.find? (fun r => r.ok == n || r.empty == some n) then
       throw s!"{routes.decl}: status {n} is both the error {e} and the success of {r.op}"
     seen := n :: seen
 
@@ -223,6 +233,10 @@ def renderClient (info : ServiceInfo) (routes : RoutesInfo) (src : Name) (pkg : 
   for op in info.ops do
     let tag := op.ctor.getString!
     let (r, _, inBody) ← routeOf routes op
+    if r.empty.isSome && !(match op.resp with | some (.ptr _) => true | _ => false) then
+      throw s!"{routes.decl}: {tag} has an empty status but its answer is not an Option"
+    if r.empty == some r.ok then
+      throw s!"{routes.decl}: {tag}'s empty status is its ok status, so a client could not tell none from an answer"
     let body ← if r.method == "GET" || r.method == "DELETE" then
         if inBody.isEmpty then pure "nil"
         else throw s!"{tag}: a {r.method} route takes no body, but {inBody.map (·.lean)} are not in its path"
@@ -236,7 +250,7 @@ def renderClient (info : ServiceInfo) (routes : RoutesInfo) (src : Name) (pkg : 
       | none => "error"
     out := out ++ s!"func (x *routeHandler) {op.name}({params}) {results} \{\n"
     let call (outArg : String) :=
-      s!"lgs.CallRoute[{info.error}](ctx, x.rc, {goString r.method}, {path}, {body}, {r.ok}, {outArg})"
+      s!"lgs.CallRoute[{info.error}](ctx, x.rc, {goString r.method}, {path}, {body}, {r.statuses}, {outArg})"
     match op.resp with
     | some resp =>
       out := out ++ s!"\tvar out {resp.render}\n\terr := {call "&out"}\n\treturn out, err\n}\n\n"

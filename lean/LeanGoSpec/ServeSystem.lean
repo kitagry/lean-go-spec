@@ -29,7 +29,8 @@ def handleSystemLine (sys : System) (hash : String) (line : String) : Json :=
       match (Api.dec o : Except DecodeError sys.Obs) with
       | .error (.shape m) | .error (.invalid m) => protocolError s!"$check: {m}"
       | .ok obs =>
-        let broken := sys.invariants.filter (!·.holds obs) |>.map (·.name)
+        -- A hunt-only invariant is the hole hunt's alone.
+        let broken := sys.invariants.filter (fun i => !i.huntOnly && !i.holds obs) |>.map (·.name)
         Json.mkObj [("ok", toJson broken)]
 
 def serveSystem (sys : System) (hash : String) : IO UInt32 := do

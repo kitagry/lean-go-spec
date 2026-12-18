@@ -21,6 +21,7 @@ tickets-demo/
   lean-toolchain
   lakefile.toml
   go.mod
+  .gitignore              .lake/ (lake's clones and builds)
   tickets/
     Tickets.lean          the spec
     Tickets/Main.lean     the spec as a reference model (a command the Go tests run)
@@ -60,6 +61,12 @@ root = "Tickets.Main"
 
 (With a local clone, `path = "../lean-go-spec/lean"` in place of `git`, `subDir`
 and `rev`.)
+
+`.gitignore` keeps lake's clones and builds out of git:
+
+```
+.lake/
+```
 
 ## 2. The spec
 
@@ -239,7 +246,7 @@ spec. Set up the Go module first. `go.mod`:
 ```
 module example.com/tickets
 
-go 1.27.3
+go 1.27
 ```
 
 The generated tests use the library `github.com/kitagry/lean-go-spec/go` and

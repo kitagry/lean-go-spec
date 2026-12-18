@@ -268,4 +268,10 @@ run_meta do
   let e ← genError ``clashReset
   unless (e.splitOn "Reset").length > 1 do throwError "clashReset: {e}"
 
+-- Parameters spell initialisms as Go does, the first word kept lower.
+#guard goParam `cardId == "cardID"
+#guard goParam `id == "id"
+#guard goParam `apiUrl == "apiURL"
+#guard goParam `type == "type_"
+
 end RulesTest

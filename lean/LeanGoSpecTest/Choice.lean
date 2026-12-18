@@ -38,4 +38,8 @@ namespace ChoiceTest
 #guard_msgs in
 #check_spec Pick.service
 
+-- A hunt-only invariant is still hunted.
+#guard (huntSeed holey.chooser (withChoices gens)
+  [inv "P1 noHiddenShown" Pick.noHiddenShown (huntOnly := true)] 1000 1).isSome
+
 end ChoiceTest
