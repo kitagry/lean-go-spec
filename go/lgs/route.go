@@ -17,7 +17,6 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
@@ -499,7 +498,8 @@ type Case struct {
 }
 
 // NewCase wraps t.
-func NewCase(t *rapid.T) *Case { return &Case{T: t, clock: &Clock{now: time.Unix(0, 0).UTC()}} }
+// A spec without a clock leaves it at defaultNow, where drawn times are near.
+func NewCase(t *rapid.T) *Case { return &Case{T: t, clock: &Clock{now: defaultNow}} }
 
 // Clock is the case's clock, which the test moves: give its Now to the
 // implementation in place of time.Now. For a spec with a clock it starts at

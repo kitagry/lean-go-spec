@@ -53,7 +53,7 @@ srcDir = "tickets"
 root = "Tickets.Main"
 ```
 
-(ローカルに clone したものを使う場合は、`git`・`subDir`・`rev` の代わりに `path = "../lean-go-spec/lean"` と書きます。)
+(lean-go-spec をローカルに clone したものを使う場合は、`git`・`subDir`・`rev` の代わりに、その場所を `path = "../lean-go-spec/lean"` のように書きます。)
 
 `.gitignore` で、lake が clone したものとビルドの成果物を git の管理から外します:
 

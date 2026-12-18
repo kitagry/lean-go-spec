@@ -113,7 +113,8 @@ func CanAdvance(advancePath string) bool {
 var timeSteps = []time.Duration{0, -time.Second, time.Second, -time.Minute, time.Minute,
 	-time.Hour, time.Hour, -24 * time.Hour, 24 * time.Hour}
 
-// defaultNow is where drawn times are near for a spec without a clock.
+// defaultNow is the case's time for a spec without a clock: the clock stands
+// there, and drawn times are near it.
 var defaultNow = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // DrawTime draws a time near the case's now (Refs.UseClock; a fixed day for a

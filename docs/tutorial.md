@@ -59,8 +59,8 @@ srcDir = "tickets"
 root = "Tickets.Main"
 ```
 
-(With a local clone, `path = "../lean-go-spec/lean"` in place of `git`, `subDir`
-and `rev`.)
+(With a local clone of lean-go-spec, `path = "../lean-go-spec/lean"` (its path)
+in place of `git`, `subDir` and `rev`.)
 
 `.gitignore` keeps lake's clones and builds out of git:
 

@@ -480,10 +480,12 @@ def collectServiceExpr (svc : Expr) (decl : Name) (external : List (NameSet × S
     | (``Option.some, #[_, c]) =>
       let steps ← whnfD (mkApp2 (Lean.mkConst ``Clock.steps) (← field ``Service.State) c)
       let xs ← readList steps
-      pure (some (← xs.mapM fun x => do
+      -- No steps: a minute, as the hunt takes it.
+      let steps ← xs.mapM fun x => do
         match ← evalNat (← whnfD x) with
         | some n => pure n
-        | none => throwError "Clock.steps: not a number: {x}"))
+        | none => throwError "Clock.steps: not a number: {x}"
+      pure (some (if steps.isEmpty then [60] else steps))
     | _ => pure none
   return { decl, name, config, ops, error, collected, extras, warnings := readWarnings ops, checked,
            clockSteps }

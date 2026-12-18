@@ -49,6 +49,7 @@ has a form:
 | `null` and a missing key are the same to the server | `nullAsAbsent := true` |
 | 204 with no body when there is nothing | an `Option` answer with `empty := some 204` |
 | A random pick, a time after now | a `Choice`, read from the answer by `reveal` ([reference](reference.md#answers-the-spec-does-not-fix)) |
+| Behaviour over time: due again later, a day that begins at 04:00 | `Time` in the state and `Service.clock` ([reference](reference.md#time)) |
 | A token or a version the client sends back | `Echo` ([reference](reference.md#values-the-server-makes)) |
 | Input checks: trimmed, no comma, at most N | entity rules with `Str.trim`, `Str.NoneOf`, `length` |
 | A behaviour the hunt found that you keep for now | `inv ... (huntOnly := true)`: still hunted, not failed in Go |
@@ -85,7 +86,7 @@ func newTestServer(t *lgs.Case, config Config) lgs.Server {
 	if err := db.SetMaxOpen(t.Context(), config.MaxOpen.Val()); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(api.NewServer(db, api.WithClock(fixedClock)))
+	srv := httptest.NewServer(api.NewServer(db, api.WithClock(t.Clock().Now), api.WithRand(t.Rand())))
 	t.Cleanup(srv.Close)
 	return lgs.Server{URL: srv.URL, Header: http.Header{"Authorization": {"Bearer " + testKey}}}
 }
@@ -96,13 +97,15 @@ so each needs its own database. A server that picks at random (the next item,
 a token) should take its randomness from `t.Rand()` (a `*rand.Rand` seeded
 from the case), so that a failing case shrinks and runs again the same way.
 
-Two things a spec cannot hold yet:
+**Time.** A server that reads the clock takes `t.Clock().Now` (above) in place
+of `time.Now`. For a spec with a clock ([reference](reference.md#time)) the
+tests set it to the spec's time and move it with the spec's: a second review
+the same day, a day that begins again, an item due again are tested. For a
+spec without one it stands still.
 
-- **Time.** The spec has no clock. Give the server a clock the test fixes
-  (above, `fixedClock`), and state what depends on time as choices (a due time
-  "after now"). Behaviour across days is not tested.
-- **Rate limits.** Every request of a case counts. Raise the limit for the test
-  server, or build the server so a test can turn it off.
+**Rate limits** are what a spec cannot hold yet. Every request of a case counts.
+Raise the limit for the test server, or build the server so a test can turn it
+off.
 
 ## CI
 
@@ -131,7 +134,19 @@ go test ./spec/myapi -run 'TestServer' -args \
 config to the routes' `reset` path, which must put the server back to the
 start, so point them only at a server whose data may be thrown away.
 
+For a spec with a clock, the server's clock must follow the spec's too: the
+routes' `advance` path takes `{"now": "<RFC 3339>"}` after each reset and
+`{"seconds": n}` when the tests move it. Without an `advance` path the server
+keeps its own time; the tests then do not move the clock, and say so, but
+answers that depend on the time may differ from the spec's.
+
 ## Reading the failures
+
+rapid's flags go after the package: `go test ./spec/myapi -rapid.checks=1000`,
+`-rapid.seed=N` to run a failing case again. rapid saves a failing case under
+`testdata/rapid/` and runs it first the next time; `-rapid.nofailfile` stops
+it saving one, and removing `testdata/rapid/` stops it running the saved ones
+(both when measuring how often a bug is found, say).
 
 The operations in a failure are the spec's: ids count from 0, whatever the
 routes' `idBase` (the server saw `id + idBase`), and keys have the spec's

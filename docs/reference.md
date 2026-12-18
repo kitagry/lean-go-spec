@@ -15,6 +15,7 @@ code. The [tutorial](tutorial.md) walks through a first service;
 - [Systems](#systems)
 - [HTTP](#http)
 - [Values the server makes](#values-the-server-makes)
+- [Time](#time)
 - [An existing HTTP API](#an-existing-http-api)
 - [Limitations](#limitations)
 - [Renaming](#renaming)
@@ -31,6 +32,7 @@ A `Service` (in `LeanGoSpec.Core`) bundles a spec:
 | `Op`, `Resp : Op → Type` | The operations and the result type of each. A `Unit` result is a Go method that returns only an `error` |
 | `Error` | The errors of the spec. Needs an `invalidInput` constructor |
 | `init : Config → State`, `step : State → (op : Op) → Except Error (State × Resp op)` | The model. An error leaves the state unchanged |
+| `clock : Option (Clock State)` | For a spec whose answers depend on time: `{ now, advance, steps }`, the time the state is at, the state some seconds later, and the steps (seconds) the tests and the hunt move the clock by (default a minute, ten, an hour, a day). See [Time](#time) |
 | `invariants : List (Inv State)` | Checked by the hole hunt after every step; `inv "name" (fun s => ...)`. `inv ... (huntOnly := true)` is left to the hunt: the Go tests do not check it (a known behaviour the hunt should keep showing) |
 | `tables` | The size of each `Table` field of the state. Derived; you do not write it |
 
@@ -168,12 +170,13 @@ runs.
    a row in a final status. One `Table` per row type in a state.
 3. **Arguments are entities.** An operation takes entities, references,
    structures and inductives with `deriving Api`, `String`, `Bool`, and `List` /
-   `Option` / `Optional` of those. A raw `Nat` or `Int` is an error: give the number its range
+   `Option` / `Optional` of those. A raw `Nat` or `Int` argument is an error (a
+   result is fine: a `uint64` or an `int64` in Go): give the number its range
    as an entity, or wrap a number without a range (an idempotency key's attempt)
    in a plain structure.
 4. **Read operations.** A table that operations refer to should have an
-   operation that reads a row (it takes the `Ref` and returns a view); the codegen
-   warns otherwise. The tests can only see what read operations show.
+   operation that takes its `Ref` and shows something of the row (a view, a
+   count); the codegen warns otherwise. The tests can only see what read operations show.
 5. **Ledgers.** Keep money (or stock) moving as rows of a `Table` that a read
    operation shows, not as counters. Then the invariants of a system can be
    stated on what the tests observe.
@@ -481,6 +484,72 @@ answers showed in the same case, else a string none showed (a stale or made-up
 value). `lean/LeanGoSpecTest/Notes.lean` has a version that `get` shows and
 `edit` takes back, failing with `conflict` unless it is the current one.
 
+## Time
+
+A spec whose answers depend on time keeps the time in its state and says how
+the state moves when the clock does:
+
+```lean
+structure State where
+  now : Time                 -- seconds since 1970; RFC 3339 on the wire
+  ...
+
+  init c := { now := ⟨1798812000⟩, ... }   -- 2027-01-01T14:00:00Z
+  clock := some {
+    now := (·.now)
+    advance := fun s d => { s with now := s.now + d }
+    steps := [60, 600, 3600, 86400]        -- the default: a minute, ten, an hour, a day
+  }
+```
+
+- `Time` has `<`, `≤`, `t + seconds`, `addMinutes`, `addHours`, `addDays`, and
+  `t.dayIndex (offset := 9 * 3600) (dayStart := 4 * 3600) : Int`: the day (from
+  1970-01-01) a time falls in, days beginning `dayStart` seconds after midnight
+  in a zone `offset` seconds east of UTC (both 0 by default: UTC days).
+- On the wire it is RFC 3339: written in UTC to the second
+  (`2027-01-01T14:00:00Z`), read with a fraction (dropped) and an offset
+  (`+09:00`), as Go's `time.Time` JSON decoding reads it. A time before 1970
+  breaks a rule (`invalidInput`).
+- The clock moves only between operations, by one of `steps`, in the hunt
+  (a counterexample shows `advance seconds=3600`) and in the Go tests (an
+  action `advance`). An operation does not move it.
+- Start the clock where the behaviour is: shortly before a day begins, and
+  before the boundary a wrong spec would use too (an hour before midnight when
+  days should begin at 04:00), so a hole that moves the boundary is reached in a
+  few steps. The hunt reaches what its steps reach from there in a few
+  operations; a start a day before both works too.
+- Write an invariant with the rule you mean, not with what `step` is given: a
+  hole there would change the invariant with it, and nothing would break.
+  `lean/LeanGoSpecTest/Clock.lean` gives `step` the time days begin at
+  (`dayStart`) and writes `4 * 3600` in its invariant on purpose. The helper
+  both call (`dayOf`) is shared, so a hole in it would go unseen.
+- A time the implementation computes (a due time) is a choice, read back by
+  `reveal`, allowed "after now" (see
+  [Answers the spec does not fix](#answers-the-spec-does-not-fix)); the spec
+  keeps it and can say what happens once the clock passes it.
+
+In Go, `Time` is `time.Time`, compared to the second. The case's clock is
+`t.Clock()` (an `*lgs.Clock`): the tests set it to the spec's time after each
+reset and move it with the spec's. Give its `Now` to the implementation in
+place of `time.Now`:
+
+```go
+func newTestServer(t *lgs.Case, config Prefs) lgs.Server {
+	srv := httptest.NewServer(newServer(config, t.Clock().Now))
+	...
+}
+```
+
+A `Time` argument is drawn near the case's now: the same second, or a second,
+a minute, an hour or a day either side. The hunt draws one near 1970, which is
+rarely useful: take a duration (minutes) as the argument instead, as
+`snooze (minutes : Minutes)` in `lean/LeanGoSpecTest/Notes.lean` does.
+
+The model takes `{"$now":{}}` (the time) and `{"$advance":<seconds>}` (the
+invariants the new state breaks). `lean/LeanGoSpecTest/Clock.lean` has a daily
+limit whose days begin at 04:00, and the hole of beginning them at midnight,
+which the hunt finds only with the clock moving.
+
 ## An existing HTTP API
 
 A service that already has an HTTP API declares its routes next to the spec,
@@ -542,7 +611,8 @@ server in place of `time.Now`: for a spec with a clock, it is at the spec's time
 and moves as the spec's does).
 
 With routes, the tests drive the server only: there is no `TestSpec`,
-`TestHTTP` or `newTestHandler`. `alsoHandler := true` keeps them, for a package
+`TestHTTP` or `newTestHandler` (`spec_gen_test.go` stays, with what the server
+tests share: the drawers and the spec's hash). `alsoHandler := true` keeps them, for a package
 that has a `Handler` of its own too.
 
 `TestServer` runs the spec's operations through the server's routes.

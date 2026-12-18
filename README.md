@@ -320,7 +320,8 @@ services that call each other):
 Not supported:
 
 - Asynchronous calls between services (queues). Calls are request and reply.
-- Models of a database, of time or of concurrency. The state is a Lean value.
+- Models of a database or of concurrency. The state is a Lean value (time is
+  part of it: [reference](docs/reference.md#time)).
 - A generated HTTP layer (`NewHTTPHandler`) with routes other than
   `POST /<operation>`. A server with routes of its own is tested through them
   ([Testing an existing service](docs/existing-service.md)).

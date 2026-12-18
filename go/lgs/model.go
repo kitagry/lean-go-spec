@@ -61,6 +61,19 @@ type APIError interface {
 	error
 }
 
+// answerText is an answer as the model would write it: JSON, and null for an
+// operation without one (not the {} of an empty struct).
+func answerText(got any) string {
+	if _, unit := got.(struct{}); unit {
+		return "null"
+	}
+	b, err := json.Marshal(got)
+	if err != nil {
+		return fmt.Sprintf("%+v", got)
+	}
+	return string(b)
+}
+
 // Check sends op to the model and fails t if got/err differ from its reply.
 // E is the service's error type: any other error from the Handler is a failure.
 func Check[E APIError, T any](t *rapid.T, m *Model, op any, got T, err error) {
@@ -68,7 +81,7 @@ func Check[E APIError, T any](t *rapid.T, m *Model, op any, got T, err error) {
 	gotErr := specError[E](t, err)
 	switch {
 	case r.Error != nil && gotErr == nil:
-		t.Fatalf("%v: model answered %q, handler answered %+v", op, *r.Error, got)
+		t.Fatalf("%v: model answered %q, handler answered %s", op, *r.Error, answerText(got))
 	case r.Error != nil && *r.Error != *gotErr:
 		t.Fatalf("%v: model answered %q, handler answered %q", op, *r.Error, *gotErr)
 	case r.Error == nil && gotErr != nil:
