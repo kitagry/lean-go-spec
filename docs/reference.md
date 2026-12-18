@@ -52,7 +52,7 @@ codegen rejects any other rule and names the field.
    a row in a final status. One `Table` per row type in a state.
 3. **Arguments are entities.** An operation takes entities, references,
    structures and inductives with `deriving Api`, `String`, `Bool`, and `List` /
-   `Option` of those. A raw `Nat` or `Int` is an error: give the number its range
+   `Option` / `Optional` of those. A raw `Nat` or `Int` is an error: give the number its range
    as an entity, or wrap a number without a range (an idempotency key's attempt)
    in a plain structure.
 4. **Read operations.** A table that operations refer to should have an
@@ -79,6 +79,7 @@ codegen rejects any other rule and names the field.
 | `Int` | `int64` |
 | `String`, `Bool` | `string`, `bool` |
 | `List α`, `Option α` | `[]T`, `*T` |
+| `Optional α` | `Optional[T]` (`Val`, `Set`), generated in the package that uses it |
 | `Ref α` | `<α>ID` (`uint32`) |
 | entity | a struct with unexported fields, `New<T>(...) (T, error)`, a getter per field |
 | inductive whose constructors take no arguments | a `string` type with a constant per constructor |
@@ -99,9 +100,11 @@ in Go:
 - a structure: an object of its fields; an entity with one data field is that
   value (`3`)
 - `Ref α`: a number; `Option`: `null` or the value; `List`: an array
+- `Optional α`, as a field or an argument: the key left out, or the value
 
-Decoding is strict, the same way on both sides: every key is required, an
-unknown key is an error, `null` only stands for an `Option`, and a number is an
+Decoding is strict, the same way on both sides: every key is required (but an
+`Optional`'s), an unknown key is an error, `null` only stands for an `Option`
+(an `Optional` is left out, never `null`), and a number is an
 integer only if its decimal digits do not outnumber its exponent (`1e2` and
 `1.5e1` are integers, `1.0` is not). A value Go cannot hold (a `Nat` past
 `uint64`, an `Int` past `int64`, an id past `uint32`) breaks a rule. A decoding
@@ -281,6 +284,16 @@ def routes : Routes where
 
 A route of an `Option` answer may declare `empty := some 204`: that status,
 with no body, answers `none`.
+
+Two more settings fit the server's JSON to the spec's:
+
+- `ignoreKeys := ["self"]`: keys of its answers the spec does not have (a link,
+  a field that never varies), dropped at any depth before an answer is read.
+- `nullAsAbsent := true`: the server reads a `null` as a key that is not there
+  (as Go's `encoding/json` does with a pointer), and may answer one so. The
+  tests then read a `null` under the key of an `Optional` as absent, on both
+  sides; an `Option`'s `null` still means `none` (keys are told apart by name,
+  so one name should not be an `Optional` in one place and an `Option` in another).
 
 `{arg}` in a path is that argument; the others are the JSON body (a `GET` or a
 `DELETE` takes none). A success answers `ok` (200 by default) with the answer as

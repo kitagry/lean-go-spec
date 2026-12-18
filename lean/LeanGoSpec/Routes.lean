@@ -52,6 +52,12 @@ structure Routes where
   the spec's JSON form) as the body. Needed only to point the tests at a running
   server (`-base-url`), which they reset before each case. -/
   reset : Option String := none
+  /-- Keys of the server's answers the spec does not have (a link, a field
+  that never varies): dropped, at any depth, before an answer is read. -/
+  ignoreKeys : List String := []
+  /-- The server reads a `null` as a key that is not there, and may answer one
+  so: the tests read a `null` as an absent `Optional` on both sides. -/
+  nullAsAbsent : Bool := false
 
 open Lean in
 initialize apiRoutesAttr : TagAttribute ←

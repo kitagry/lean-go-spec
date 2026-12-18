@@ -29,8 +29,20 @@ func TestServer(t *testing.T) {
 		t.Repeat(map[string]func(*rapid.T){
 			"add": func(t *rapid.T) {
 				text, textRaw, _ := lgs.Value(rapid.StringOfN(rapid.RuneFrom([]rune("aあ")), 0, 3, -1).Draw(t, "text"))
-				op := lgs.Op("add", "text", textRaw)
-				got, err := h.Add(ctx, text)
+				title, titleRaw, titleOK := lgs.DrawOptional(t, "title", func(t *rapid.T, label string) (string, any, bool) {
+					return lgs.Value(rapid.StringOfN(rapid.RuneFrom([]rune("aあ")), 0, 3, -1).Draw(t, label))
+				}, func(v string, set bool) Optional[string] { return Optional[string]{Val: v, Set: set} })
+				tags, tagsRaw, tagsOK := lgs.DrawOptional(t, "tags", func(t *rapid.T, label string) ([]string, any, bool) {
+					return lgs.DrawList(t, label, func(t *rapid.T, label string) (string, any, bool) {
+						return lgs.Value(rapid.StringOfN(rapid.RuneFrom([]rune("aあ")), 0, 3, -1).Draw(t, label))
+					})
+				}, func(v []string, set bool) Optional[[]string] { return Optional[[]string]{Val: v, Set: set} })
+				op := lgs.Op("add", "text", textRaw, "title", titleRaw, "tags", tagsRaw)
+				if !(titleOK && tagsOK) {
+					lgs.ExpectInvalid(t, m, op)
+					return
+				}
+				got, err := h.Add(ctx, text, title, tags)
 				lgs.Check[Err](t, m, op, got, err)
 				if err == nil {
 					refs.SeenIn(got)
@@ -70,7 +82,15 @@ func TestServerRequests(t *testing.T) {
 		t.Repeat(map[string]func(*rapid.T){
 			"add": func(t *rapid.T) {
 				_, textRaw, _ := lgs.Value(rapid.StringOfN(rapid.RuneFrom([]rune("aあ")), 0, 3, -1).Draw(t, "text"))
-				c := lgs.RouteCase{Tag: "add", Method: "POST", Path: "/notes", PathArgs: map[string]any{}, Body: lgs.MutateKnownKeys(t, map[string]any{"text": textRaw}), OK: lgs.Statuses{OK: 201}}
+				_, titleRaw, _ := lgs.DrawOptional(t, "title", func(t *rapid.T, label string) (string, any, bool) {
+					return lgs.Value(rapid.StringOfN(rapid.RuneFrom([]rune("aあ")), 0, 3, -1).Draw(t, label))
+				}, func(v string, set bool) Optional[string] { return Optional[string]{Val: v, Set: set} })
+				_, tagsRaw, _ := lgs.DrawOptional(t, "tags", func(t *rapid.T, label string) ([]string, any, bool) {
+					return lgs.DrawList(t, label, func(t *rapid.T, label string) (string, any, bool) {
+						return lgs.Value(rapid.StringOfN(rapid.RuneFrom([]rune("aあ")), 0, 3, -1).Draw(t, label))
+					})
+				}, func(v []string, set bool) Optional[[]string] { return Optional[[]string]{Val: v, Set: set} })
+				c := lgs.RouteCase{Tag: "add", Method: "POST", Path: "/notes", PathArgs: map[string]any{}, Body: lgs.MutateKnownKeys(t, map[string]any{"text": textRaw, "title": titleRaw, "tags": tagsRaw}), OK: lgs.Statuses{OK: 201}}
 				if got, ok := lgs.CheckRoute[Err, NoteID](t, m, rc, c, true); ok {
 					refs.SeenIn(got)
 				}

@@ -97,6 +97,10 @@ instance [HuntGen α] [HuntGen β] : HuntGen (α × β) where
   genWith rows := return (← HuntGen.genWith rows, ← HuntGen.genWith rows)
   mapRefs f p := (HuntGen.mapRefs f p.1, HuntGen.mapRefs f p.2)
 
+instance [HuntGen α] : HuntGen (Optional α) where
+  genWith rows := do if (← genNatUpTo 1) == 0 then return ⟨none⟩ else (⟨some ·⟩) <$> HuntGen.genWith rows
+  mapRefs f o := ⟨o.val.map (HuntGen.mapRefs f)⟩
+
 instance [HuntGen α] : HuntGen (Option α) where
   genWith rows := do if (← genNatUpTo 1) == 0 then return none else some <$> HuntGen.genWith rows
   mapRefs f o := o.map (HuntGen.mapRefs f)
@@ -262,8 +266,8 @@ def _root_.LeanGoSpec.Service.chooser (svc : Service) : Service :=
         | .error _ => .error ()
     invariants := svc.invariants
     tables := svc.tables
-    opApi := ⟨fun (op, k) => (Api.enc op).mergeObj (Json.mkObj [("$pick", toJson k)]),
-      fun _ => .error (.shape "picks are not decoded")⟩
+    opApi := { enc := fun (op, k) => (Api.enc op).mergeObj (Json.mkObj [("$pick", toJson k)]),
+               dec := fun _ => .error (.shape "picks are not decoded") }
     respApi := fun _ => inferInstance
     choiceApi := fun _ => inferInstanceAs (Api Unit) }
 

@@ -37,6 +37,15 @@ type RouteShape struct {
 	// decoded, as the generated types decode their fields without Options.
 	IDBase  uint64
 	IDTypes []reflect.Type
+	// IgnoreKeys are keys of the server's answers the spec does not have: they
+	// are dropped, at any depth, before an answer is read.
+	IgnoreKeys []string
+	// NullAsAbsent: the server reads a null as a key that is not there, and may
+	// answer one so. A null under one of OptionalKeys (the keys of the spec's
+	// Optional values) is dropped from its answers and from the requests the
+	// model reads; an Option's null means none and stays.
+	NullAsAbsent bool
+	OptionalKeys []string
 }
 
 // RouteClient calls a server at Base.
@@ -74,7 +83,7 @@ func pathForm(b []byte) string {
 func (rc RouteClient) do(ctx context.Context, method, path string, body any) (resp *http.Response, sent, got []byte, err error) {
 	var reqBody io.Reader
 	if body != nil {
-		if sent, err = json.Marshal(body, rc.Shape.Options); err != nil {
+		if sent, err = json.Marshal(StripAbsent(body), rc.Shape.Options); err != nil {
 			return nil, nil, nil, err
 		}
 		if sent, err = RenameKeys(sent, rc.Shape.Renames); err != nil {
@@ -162,6 +171,17 @@ func (sh *RouteShape) decode(b []byte, out any) error {
 	if err != nil {
 		return err
 	}
+	if len(sh.IgnoreKeys) > 0 || sh.NullAsAbsent {
+		// Token by token, so a number keeps its digits (1.0 stays malformed, a
+		// uint64 past 2^53 stays exact).
+		b, err = rewriteKeys(b, func(dec *jsontext.Decoder, k string) (string, bool) {
+			drop := slices.Contains(sh.IgnoreKeys, k) || (sh.NullAsAbsent && dec.PeekKind() == 'n' && slices.Contains(sh.OptionalKeys, k))
+			return k, !drop
+		})
+		if err != nil {
+			return err
+		}
+	}
 	if err := json.Unmarshal(b, out); err != nil {
 		return err
 	}
@@ -173,6 +193,18 @@ func RenameKeys(b []byte, names map[string]string) ([]byte, error) {
 	if len(names) == 0 {
 		return b, nil
 	}
+	return rewriteKeys(b, func(_ *jsontext.Decoder, k string) (string, bool) {
+		if to, ok := names[k]; ok {
+			return to, true
+		}
+		return k, true
+	})
+}
+
+// rewriteKeys copies the JSON b token by token, passing every key of its
+// objects to f (with dec just past the key): f returns the key to write, or
+// false to leave out the key and its value.
+func rewriteKeys(b []byte, f func(dec *jsontext.Decoder, k string) (string, bool)) ([]byte, error) {
 	dec := jsontext.NewDecoder(bytes.NewReader(b))
 	var out bytes.Buffer
 	enc := jsontext.NewEncoder(&out)
@@ -188,9 +220,14 @@ func RenameKeys(b []byte, names map[string]string) ([]byte, error) {
 			return nil, err
 		}
 		if isName && tok.Kind() == '"' {
-			if to, ok := names[tok.String()]; ok {
-				tok = jsontext.String(to)
+			k, keep := f(dec, tok.String())
+			if !keep {
+				if err := dec.SkipValue(); err != nil {
+					return nil, err
+				}
+				continue
 			}
+			tok = jsontext.String(k)
 		}
 		if err := enc.WriteToken(tok); err != nil {
 			return nil, err
@@ -270,6 +307,11 @@ func CheckRoute[E APIError, T any](t *rapid.T, m *Model, rc RouteClient, c Route
 	maps.Copy(op, c.PathArgs)
 	if obj, ok := c.Body.(map[string]any); ok {
 		maps.Copy(op, obj)
+	}
+	if rc.Shape.NullAsAbsent {
+		op = pruneKeys(op, func(k string, e any) bool {
+			return e == nil && slices.Contains(rc.Shape.OptionalKeys, k)
+		}).(map[string]any)
 	}
 	want, err := m.p.CallRaw(map[string]any{"$decode": op})
 	if err != nil {

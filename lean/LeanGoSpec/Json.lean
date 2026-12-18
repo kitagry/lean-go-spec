@@ -28,15 +28,23 @@ inductive DecodeError where
 class Api (α : Type) where
   enc : α → Json
   dec : Json → Except DecodeError α
+  /-- The value of a key that is not there: `none` makes the key required. -/
+  missing : Option α := none
+  /-- Leave the key out of an object for this value (an absent `Optional`). -/
+  absent : α → Bool := fun _ => false
 
 def tagKey : String := "$tag"
 
 def liftShape (r : Except String α) : Except DecodeError α :=
   r.mapError .shape
 
-/-- Decode the member `k` of an object. -/
+/-- Decode the member `k` of an object. A key that is not there is the type's
+`missing` value, if it has one (an `Optional`). -/
 def field [Api α] (j : Json) (k : String) : Except DecodeError α := do
-  let v ← liftShape (j.getObjVal? k)
+  let v ← match j.getObjVal? k, (Api.missing : Option α) with
+    | .ok v, _ => pure v
+    | .error _, some a => return a
+    | .error e, none => throw (.shape e)
   match Api.dec v with
   | .ok a => .ok a
   | .error (.shape m) => .error (.shape s!"{k}: {m}")
@@ -97,6 +105,30 @@ instance [Api α] : Api (Option α) where
   dec
     | .null => .ok none
     | j => some <$> Api.dec j
+
+/-- The member `k` of an object for `a`, unless `a` is left out (`Api.absent`). -/
+def member [Api α] (k : String) (a : α) : Option (String × Json) :=
+  if Api.absent a then none else some (k, Api.enc a)
+
+/-- An object of the members that are not left out. -/
+def objOf (ms : List (Option (String × Json))) : Json := Json.mkObj ms.reduceOption
+
+/-- A value whose key may be left out of a JSON object: `none` is the key not
+there. `null` is not `none` (it is malformed, unless `α` takes it); an
+`Option α` is the other way round, a key that must be there and may be `null`. -/
+structure Optional (α : Type) where
+  val : Option α
+  deriving Repr, BEq, DecidableEq, Inhabited
+
+instance [Api α] : Api (Optional α) where
+  enc o := match o.val with
+    | some a => Api.enc a
+    | none => .null
+  dec
+    | .null => .error (.shape "null for a key that may only be left out")
+    | j => (⟨some ·⟩) <$> Api.dec j
+  missing := some ⟨none⟩
+  absent o := o.val.isNone
 
 /-- A pair is a two-element array (a system's config: the caller's and the callees'). -/
 instance [Api α] [Api β] : Api (α × β) where

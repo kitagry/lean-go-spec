@@ -19,6 +19,7 @@ partial def GoTy.qualify (pkg : String) : GoTy → GoTy
   | .named n => .named (if n.contains '.' then n else s!"{pkg}.{n}")
   | .slice t => .slice (t.qualify pkg)
   | .ptr t => .ptr (t.qualify pkg)
+  | .optional p t => .optional (if p.isEmpty then pkg else p) (t.qualify pkg)
 
 /-- An argument as a local of the generated methods, which must not shadow
 `adapterNames` or the service's package `pkg`. -/

@@ -21,11 +21,14 @@ func newHTTPClient(baseURL string) Handler {
 type routeHandler struct{ rc lgs.RouteClient }
 
 var routeShape = lgs.RouteShape{
-	Errors:  map[int]string{400: "invalidInput", 404: "notFound"},
-	Renames: map[string]string{},
-	Options: json.WithMarshalers(json.JoinMarshalers(json.MarshalToFunc(func(enc *jsontext.Encoder, v NoteID) error { return lgs.WriteShiftedID(enc, v, 1) }))),
-	IDBase:  1,
-	IDTypes: []reflect.Type{reflect.TypeFor[NoteID]()},
+	Errors:       map[int]string{400: "invalidInput", 404: "notFound"},
+	Renames:      map[string]string{},
+	Options:      json.WithMarshalers(json.JoinMarshalers(json.MarshalToFunc(func(enc *jsontext.Encoder, v NoteID) error { return lgs.WriteShiftedID(enc, v, 1) }))),
+	IDBase:       1,
+	IDTypes:      []reflect.Type{reflect.TypeFor[NoteID]()},
+	IgnoreKeys:   []string{"self"},
+	NullAsAbsent: true,
+	OptionalKeys: []string{"title", "tags"},
 }
 
 func routePathArg(v any) string {
@@ -36,9 +39,9 @@ func routePathArg(v any) string {
 	return s
 }
 
-func (x *routeHandler) Add(ctx context.Context, text string) (NoteID, error) {
+func (x *routeHandler) Add(ctx context.Context, text string, title Optional[string], tags Optional[[]string]) (NoteID, error) {
 	var out NoteID
-	err := lgs.CallRoute[Err](ctx, x.rc, "POST", "/notes", map[string]any{"text": text}, lgs.Statuses{OK: 201}, &out)
+	err := lgs.CallRoute[Err](ctx, x.rc, "POST", "/notes", map[string]any{"text": text, "title": title, "tags": tags}, lgs.Statuses{OK: 201}, &out)
 	return out, err
 }
 

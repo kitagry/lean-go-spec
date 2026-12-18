@@ -50,7 +50,7 @@ def renderHTTP (info : ServiceInfo) (src : Name) (pkg : String) (callees : List 
   out := out ++ "\treturn mux\n}\n\n"
   for op in info.ops do
     let fields := op.args.map fun a => { a with go := a.go.capitalize }
-    let fs := String.join (fields.map fun f => s!"\t{f.go} {f.ty.render} `json:\"{f.lean}\"`\n").toList
+    let fs := String.join (fields.map fun f => s!"\t{f.go} {f.ty.render} `json:{f.jsonTag}`\n").toList
     out := out ++ s!"// {requestName op} is the body of POST /{op.ctor.getString!}.\n" ++
       s!"type {requestName op} struct \{\n{fs}}\n\n" ++ renderStructDecode (requestName op) fields
   out := out ++ s!"// httpMaxBody bounds a request body, so one request cannot fill the memory.

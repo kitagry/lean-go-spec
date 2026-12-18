@@ -32,6 +32,7 @@ func MutateKnownKeys(t *rapid.T, v any) any {
 }
 
 func mutate(t *rapid.T, v any, unknown bool) any {
+	v = StripAbsent(v)
 	if !rapid.Bool().Draw(t, "mutate") {
 		return v
 	}
@@ -186,7 +187,7 @@ func checkHTTP[T any](t *rapid.T, m *Model, tag string, body any, srv http.Handl
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := json.Marshal(body)
+	b, err := json.Marshal(StripAbsent(body))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -221,6 +221,47 @@ inductive KindOp | put (k : Kind) (x : KindA)
   Error := Err
   step s _ := .ok (s, ())
 
+/-- Rule 3 covers an `Optional` raw `Nat` too. -/
+inductive RawOptionalOp | put (n : Optional Nat)
+  deriving Api
+
+@[api_service] def rawOptionalArg : Service where
+  name := "rawOptionalArg"
+  Config := Unit
+  State := Unit
+  init _ := ()
+  Op := RawOptionalOp
+  Resp := fun _ => Unit
+  Error := Err
+  step s _ := .ok (s, ())
+
+/-- An `Optional` with no key to leave out: a list's element, an answer. -/
+inductive OptionalListOp | put (xs : List (Optional String))
+  deriving Api
+
+@[api_service] def optionalInList : Service where
+  name := "optionalInList"
+  Config := Unit
+  State := Unit
+  init _ := ()
+  Op := OptionalListOp
+  Resp := fun _ => Unit
+  Error := Err
+  step s _ := .ok (s, ())
+
+inductive OptionalRespOp | get
+  deriving Api
+
+@[api_service] def optionalResp : Service where
+  name := "optionalResp"
+  Config := Unit
+  State := Unit
+  init _ := ()
+  Op := OptionalRespOp
+  Resp := fun _ => Optional String
+  Error := Err
+  step s _ := .ok (s, ⟨none⟩)
+
 /-- The error text of the codegen, or "" when it succeeds. -/
 def genError (svc : Lean.Name) : Lean.MetaM String := do
   try discard <| collectService svc; return ""
@@ -232,6 +273,12 @@ run_meta do
   unless (e.splitOn "raw Nat").length > 1 do throwError "rawArg: {e}"
   let e ← genError ``rawListArg
   unless (e.splitOn "raw Nat").length > 1 do throwError "rawListArg: {e}"
+  let e ← genError ``rawOptionalArg
+  unless (e.splitOn "raw Nat").length > 1 do throwError "rawOptionalArg: {e}"
+  let e ← genError ``optionalInList
+  unless (e.splitOn "List's element").length > 1 do throwError "optionalInList: {e}"
+  let e ← genError ``optionalResp
+  unless (e.splitOn "answer").length > 1 do throwError "optionalResp: {e}"
   let info ← collectService ``ctxArg
   let names := info.ops.flatMap (·.args.map (·.go))
   unless names == #["ctx_"] do throwError "ctxArg: {names}"

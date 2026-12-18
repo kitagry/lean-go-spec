@@ -162,13 +162,13 @@ func decodeInt(raw jsontext.Value, typ string) (int64, error) {
 /-- Whether decoding `ty` (`decodeInto`) names a bound of package `math`. -/
 partial def GoTy.usesBound : GoTy → Bool
   | .prim "uint32" | .prim "uint64" => true
-  | .ptr t | .slice t => t.usesBound
+  | .ptr t | .slice t | .optional _ t => t.usesBound
   | _ => false
 
 /-- Whether decoding `ty` (`decodeInto`) names `jsontext`: a list does. -/
 partial def GoTy.hasSlice : GoTy → Bool
   | .slice _ => true
-  | .ptr t => t.hasSlice
+  | .ptr t | .optional _ t => t.hasSlice
   | _ => false
 
 def maxOf : String → String
@@ -187,6 +187,10 @@ partial def decodeInto (target raw what : String) (ty : GoTy) (indent : String) 
   | .ptr t =>
     s!"{indent}if {raw}.Kind() != 'n' \{\n{indent}\tvar p {t.render}\n" ++ decodeInto "p" raw what t (indent ++ "\t") ++
       s!"{indent}\t{target} = &p\n{indent}}\n"
+  | .optional _ t =>
+    -- A value that is there (an absent key is the field's business, decodeField).
+    s!"{indent}if {raw}.Kind() == 'n' \{\n{indent}\treturn errOptionalNull({goString what})\n{indent}}\n" ++
+      decodeInto s!"{target}.Val" raw what t indent ++ s!"{indent}{target}.Set = true\n"
   | .slice t =>
     -- Element by element, as `Api (List α)` does: json.Unmarshal would read a
     -- null element as the zero value and a number by Go's rules, not Lean's.
@@ -217,6 +221,10 @@ block of its own: the key must be there, then its value decodes. With
 def decodeField (target name : String) (f : GoField) (uint32Later := false) : String :=
   let what := s!"{name}.{f.lean}"
   let tgt := s!"{target}.{f.go}"
+  -- An Optional's key may be left out: then the field stays absent.
+  if let .optional .. := f.ty then
+    s!"\tif raw, ok := m[{goString f.lean.toString}]; ok \{\n" ++ decodeInto tgt "raw" what f.ty "\t\t" ++ "\t}\n"
+  else
   s!"\t\{\n\t\traw, err := decodeKey(m, {goString name}, {goString f.lean.toString})\n\t\tif err != nil \{\n\t\t\treturn err\n\t\t}\n" ++
     (if uint32Later && f.ty == .prim "uint32" then decodeUint32Later tgt what "\t\t"
      else decodeInto tgt "raw" what f.ty "\t\t") ++ "\t}\n"
@@ -257,7 +265,7 @@ def renderEntity (lean : Name) (name : String) (doc : Option String) (fields : A
       s!"\tv, err := New{name}(raw)\n\tif err != nil \{\n\t\treturn err\n\t}\n\t*x = v\n\treturn nil\n}\n\n"
   else
     let wire := "struct {\n" ++ String.join (fields.map fun f =>
-      s!"\t{f.go} {f.ty.render} `json:\"{f.lean}\"`\n").toList ++ "}"
+      s!"\t{f.go} {f.ty.render} `json:{f.jsonTag}`\n").toList ++ "}"
     let toWire := ", ".intercalate (fields.map fun f => s!"x.{goParam f.lean}").toList
     let fromWire := ", ".intercalate (fields.map fun f => s!"w.{f.go}").toList
     out := out ++ s!"type {name}Wire {wire}\n\n"
@@ -284,12 +292,31 @@ def renderDecl (errorType : String) : GoDecl → String
     s!"// {name} is {lean}.\n" ++ (if doc.isSome then "//\n" ++ comment doc else "") ++
       s!"type {name} string\n\nconst (\n{consts})\n\n{errMethod}{unmarshal}"
   | .struct lean name doc fields =>
-    let fs := String.join (fields.map fun f => s!"\t{f.go} {f.ty.render} `json:\"{f.lean}\"`\n").toList
+    let fs := String.join (fields.map fun f => s!"\t{f.go} {f.ty.render} `json:{f.jsonTag}`\n").toList
     s!"// {name} is {lean}.\n" ++ (if doc.isSome then "//\n" ++ comment doc else "") ++
       s!"type {name} struct \{\n{fs}}\n\n" ++ renderStructDecode name fields
   | .id target name =>
     s!"// {name} points at one {target} (LeanGoSpec.Ref). Ids are numbered from 0 in creation order.\ntype {name} uint32\n\n" ++
       s!"func (x *{name}) UnmarshalJSON(b []byte) error \{\n\tn, err := decodeNat(jsontext.Value(b), {goString name}, math.MaxUint32)\n\tif err != nil \{\n\t\treturn err\n\t}\n\t*x = {name}(n)\n\treturn nil\n}\n\n"
+
+/-- `Optional[T]`, the Go form of `LeanGoSpec.Optional`, in the packages that use it. -/
+def optionalType : String :=
+  "// Optional is a value whose JSON key may be left out (LeanGoSpec.Optional): Set\n" ++
+  "// is false for a key that is not there. A JSON null is not an absent key.\n" ++
+  "type Optional[T any] struct {\n\tVal T\n\tSet bool\n}\n\n" ++
+  "// IsZero leaves the key out of JSON (omitzero) when the value is absent.\n" ++
+  "func (o Optional[T]) IsZero() bool { return !o.Set }\n\n" ++
+  "// Absent tells code that builds JSON objects from values to leave the key out.\n" ++
+  "func (o Optional[T]) Absent() bool { return !o.Set }\n\n" ++
+  "// MarshalJSONTo encodes the value with enc's options, so a route's id shift\n" ++
+  "// reaches an id inside.\n" ++
+  "func (o Optional[T]) MarshalJSONTo(enc *jsontext.Encoder) error {\n\tif !o.Set {\n" ++
+  "\t\treturn fmt.Errorf(\"an absent Optional has no JSON value: leave its key out\")\n\t}\n" ++
+  "\treturn json.MarshalEncode(enc, o.Val)\n}\n\n" ++
+  "// errOptionalNull is the error of a null for an Optional, whose key may only be\n" ++
+  "// left out.\n" ++
+  "func errOptionalNull(typ string) error {\n" ++
+  "\treturn fmt.Errorf(\"%s: null for a key that may only be left out\", typ)\n}\n\n"
 
 def validationError : String :=
   "// ValidationError reports which rule of an entity an input broke.\n" ++
@@ -324,6 +351,11 @@ def renderTypes (info : ServiceInfo) (src : Name) (pkg : String) (callees : List
     body := body ++ "const (\n" ++
       String.join (info.collected.consts.map fun (n, v) => s!"\t{n} = {v}\n").toList ++ ")\n\n"
   body := body ++ validationError ++ decodeHelpers
+  let usesOptional := (decls.any fun
+      | .entity _ _ _ fs _ | .struct _ _ _ fs => fs.any (·.ty.usesOptional)
+      | _ => false) ||
+    info.ops.any fun op => op.args.any (·.ty.usesOptional) || (op.resp.map (·.usesOptional)).getD false
+  if usesOptional then body := body ++ optionalType
   for d in decls do body := body ++ renderDecl info.error d
   -- A callee's package, when a type here has a field of one of its types.
   -- Looking at the field types, not the body, so a doc comment mentioning

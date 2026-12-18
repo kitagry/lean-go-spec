@@ -134,6 +134,34 @@ func decodeInt(raw jsontext.Value, typ string) (int64, error) {
 	return n.Int64(), nil
 }
 
+// Optional is a value whose JSON key may be left out (LeanGoSpec.Optional): Set
+// is false for a key that is not there. A JSON null is not an absent key.
+type Optional[T any] struct {
+	Val T
+	Set bool
+}
+
+// IsZero leaves the key out of JSON (omitzero) when the value is absent.
+func (o Optional[T]) IsZero() bool { return !o.Set }
+
+// Absent tells code that builds JSON objects from values to leave the key out.
+func (o Optional[T]) Absent() bool { return !o.Set }
+
+// MarshalJSONTo encodes the value with enc's options, so a route's id shift
+// reaches an id inside.
+func (o Optional[T]) MarshalJSONTo(enc *jsontext.Encoder) error {
+	if !o.Set {
+		return fmt.Errorf("an absent Optional has no JSON value: leave its key out")
+	}
+	return json.MarshalEncode(enc, o.Val)
+}
+
+// errOptionalNull is the error of a null for an Optional, whose key may only be
+// left out.
+func errOptionalNull(typ string) error {
+	return fmt.Errorf("%s: null for a key that may only be left out", typ)
+}
+
 // NoteID points at one Notes.Note (LeanGoSpec.Ref). Ids are numbered from 0 in creation order.
 type NoteID uint32
 
@@ -148,13 +176,15 @@ func (x *NoteID) UnmarshalJSON(b []byte) error {
 
 // NoteView is Notes.NoteView.
 type NoteView struct {
-	ID   NoteID `json:"id"`
-	Text string `json:"text"`
-	Read bool   `json:"read"`
+	ID    NoteID           `json:"id"`
+	Text  string           `json:"text"`
+	Title Optional[string] `json:"title,omitzero"`
+	Tags  []string         `json:"tags"`
+	Read  bool             `json:"read"`
 }
 
 func (x *NoteView) UnmarshalJSON(b []byte) error {
-	m, err := decodeObject(b, "NoteView", "id", "text", "read")
+	m, err := decodeObject(b, "NoteView", "id", "text", "title", "tags", "read")
 	if err != nil {
 		return err
 	}
@@ -175,6 +205,33 @@ func (x *NoteView) UnmarshalJSON(b []byte) error {
 		}
 		if err := decodeNotNull(raw, "NoteView.text", &v.Text); err != nil {
 			return err
+		}
+	}
+	if raw, ok := m["title"]; ok {
+		if raw.Kind() == 'n' {
+			return errOptionalNull("NoteView.title")
+		}
+		if err := decodeNotNull(raw, "NoteView.title", &v.Title.Val); err != nil {
+			return err
+		}
+		v.Title.Set = true
+	}
+	{
+		raw, err := decodeKey(m, "NoteView", "tags")
+		if err != nil {
+			return err
+		}
+		{
+			var elems2 []jsontext.Value
+			if err := decodeNotNull(raw, "NoteView.tags", &elems2); err != nil {
+				return err
+			}
+			v.Tags = make([]string, len(elems2))
+			for i2, elem2 := range elems2 {
+				if err := decodeNotNull(elem2, "NoteView.tags", &v.Tags[i2]); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	{

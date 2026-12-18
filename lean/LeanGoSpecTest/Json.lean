@@ -95,4 +95,25 @@ def kind (T : Type) [Api T] (s : String) : String :=
 #guard kind Int "9223372036854775808" == "invalid"
 #guard kind Int "-9223372036854775809" == "invalid"
 
+/-! `Optional`: a key that may be left out, unlike `Option` (a key that may be null). -/
+
+structure Memo where
+  text : String
+  title : Optional String
+  due : Option Nat
+  deriving Api, BEq
+
+def memoOf (s : String) : Except DecodeError Memo :=
+  match Json.parse s with
+  | .ok j => Api.dec j
+  | .error e => .error (.shape e)
+
+-- Left out: absent; there: present. An absent value is left out when encoding.
+#guard (memoOf "{\"text\":\"a\",\"due\":null}").toOption == some ⟨"a", ⟨none⟩, none⟩
+#guard (memoOf "{\"text\":\"a\",\"title\":\"t\",\"due\":1}").toOption == some ⟨"a", ⟨some "t"⟩, some 1⟩
+#guard (Api.enc (Memo.mk "a" ⟨none⟩ none)).compress == "{\"due\":null,\"text\":\"a\"}"
+-- A null Optional is malformed; an Option key must be there.
+#guard (memoOf "{\"text\":\"a\",\"title\":null,\"due\":null}" matches .error (.shape _))
+#guard (memoOf "{\"text\":\"a\"}" matches .error (.shape _))
+
 end JsonTest

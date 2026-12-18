@@ -10,7 +10,7 @@ import (
 // A method returns Err values for the errors of the spec; any other error
 // means the call itself failed.
 type Handler interface {
-	Add(ctx context.Context, text string) (NoteID, error)
+	Add(ctx context.Context, text string, title Optional[string], tags Optional[[]string]) (NoteID, error)
 	Get(ctx context.Context, id NoteID) (NoteView, error)
 	// The oldest unread note, now read; none when every note is read.
 	Next(ctx context.Context) (*NoteID, error)

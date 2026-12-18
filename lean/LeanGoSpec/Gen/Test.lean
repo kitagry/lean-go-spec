@@ -52,6 +52,9 @@ partial def drawExpr (info : ServiceInfo) (ty : GoTy) (label : String) : Except 
     .ok s!"lgs.DrawList(t, {label}, func(t *rapid.T, label string) ({e.render}, any, bool) \{ return {← drawExpr info e "label"} })"
   | .ptr e => do
     .ok s!"lgs.DrawOption(t, {label}, func(t *rapid.T, label string) ({e.render}, any, bool) \{ return {← drawExpr info e "label"} })"
+  | .optional _ e => do
+    .ok (s!"lgs.DrawOptional(t, {label}, func(t *rapid.T, label string) ({e.render}, any, bool) \{ return {← drawExpr info e "label"} }, " ++
+      s!"func(v {e.render}, set bool) {ty.render} \{ return {ty.render}\{Val: v, Set: set} })")
   | .prim _ => do .ok s!"lgs.Value({← drawPrim ty 3 label})"
 
 /-- `draw<T>(t, refs, label) (T, any, bool)` for a declared type. -/
@@ -102,7 +105,7 @@ partial def drawersFor (info : ServiceInfo) (tys : Array GoTy) (acc : Array Stri
         drawersFor info (fields.map (·.ty)) (acc.push n)
       | some (.enum ..) => acc.push n
       | _ => acc
-    | .slice t | .ptr t => drawersFor info #[t] acc
+    | .slice t | .ptr t | .optional _ t => drawersFor info #[t] acc
     | .prim _ => acc
 
 /-- `var refTables`: the generated id types and their tables, so `refs.SeenIn`

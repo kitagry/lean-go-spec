@@ -82,12 +82,16 @@ inductive GoTy where
   | named (name : String)
   | slice (t : GoTy)
   | ptr (t : GoTy)
+  /-- `LeanGoSpec.Optional`: the generated `Optional[T]`, of the package `pkg`
+  ("" for the service's own). -/
+  | optional (pkg : String) (t : GoTy)
   deriving Inhabited, BEq, Repr
 
 partial def GoTy.render : GoTy → String
   | .prim n | .named n => n
   | .slice t => s!"[]{t.render}"
   | .ptr t => s!"*{t.render}"
+  | .optional pkg t => s!"{if pkg.isEmpty then "" else pkg ++ "."}Optional[{t.render}]"
 
 structure GoField where
   lean : Name
@@ -96,6 +100,18 @@ structure GoField where
   /-- For a `Ref α` argument, `α`: the generators pick it from existing rows. -/
   ref : Option Name := none
   deriving Inhabited, Repr
+
+/-- The struct tag of a field: an absent `Optional` leaves its key out. -/
+def GoField.jsonTag (f : GoField) : String :=
+  match f.ty with
+  | .optional .. => s!"\"{f.lean},omitzero\""
+  | _ => s!"\"{f.lean}\""
+
+/-- Whether `ty` is or holds a `LeanGoSpec.Optional` of this package. -/
+partial def GoTy.usesOptional : GoTy → Bool
+  | .optional p _ => p.isEmpty
+  | .ptr t | .slice t => t.usesOptional
+  | _ => false
 
 structure GoRule where
   field : Name
@@ -202,8 +218,9 @@ partial def goType (e : Expr) : GenM GoTy := do
   | (``String, #[]) => return .prim "string"
   | (``Bool, #[]) => return .prim "bool"
   | (``PUnit, #[]) | (``Unit, #[]) => throwError "Unit reaches Go only as a Resp or the Config"
-  | (``List, #[a]) => return .slice (← goType a)
-  | (``Option, #[a]) => return .ptr (← goType a)
+  | (``List, #[a]) => return .slice (← goValueType a "a List's element")
+  | (``Option, #[a]) => return .ptr (← goValueType a "an Option's value")
+  | (``LeanGoSpec.Optional, #[a]) => return .optional "" (← goValueType a "an Optional's value")
   | (``LeanGoSpec.Ref, #[a]) =>
     let .const target _ := a.getAppFn | throwError "Ref of a type that is not a constant: {a}"
     let name ← qualifyExternal (`Ref ++ target) (goName target.getString! ++ "ID")
@@ -217,6 +234,14 @@ partial def goType (e : Expr) : GenM GoTy := do
       collectNamed n
     return .named (← goNameOf n)
   | _ => throwError "no Go type for {e}"
+
+/-- `goType` of a value that is no object's key: an `Optional` there would have
+no key to leave out, and both sides would read its JSON `null` as malformed. -/
+partial def goValueType (e : Expr) (what : String) : GenM GoTy := do
+  let t ← goType e
+  if t matches .optional .. then
+    throwError "{what} is {e}: an Optional can only be a structure's field or an operation's argument"
+  return t
 
 partial def collectNamed (n : Name) : GenM Unit := do
   let env ← getEnv
@@ -252,6 +277,9 @@ partial def collectNamed (n : Name) : GenM Unit := do
     let fields ← data.mapM fun (f, ty) => do
       let goTy ← if ty.isConstOf ``Nat then pure natGo else goType ty
       return { lean := f, go := goName f.toString, ty := goTy : GoField }
+    -- An entity with one data field is that field's value in JSON, not an object.
+    if !rules.isEmpty && fields.size == 1 && (fields[0]!.ty matches .optional ..) then
+      throwError "{n}.{fields[0]!.lean} is an Optional, but {n} is its only field's value in JSON: there is no key to leave out"
     if rules.isEmpty then
       modify fun s => { s with decls := s.decls.push (.struct n name doc fields) }
     else
@@ -341,7 +369,7 @@ def stringLit (e : Expr) : MetaM String := do
 partial def rawNum (ty : Expr) : Bool :=
   ty.isConstOf ``Nat || ty.isConstOf ``Int ||
     match ty.getAppFnArgs with
-    | (``List, #[a]) | (``Option, #[a]) => rawNum a
+    | (``List, #[a]) | (``Option, #[a]) | (``LeanGoSpec.Optional, #[a]) => rawNum a
     | _ => false
 
 /-- Collects the service `svc` (an expression of type `Service`, named `decl`
@@ -359,7 +387,7 @@ def collectServiceExpr (svc : Expr) (decl : Name) (external : List (NameSet × S
   let respFn := mkApp (Lean.mkConst ``Service.Resp) svc
   let go : GenM (Option GoTy × Array GoOp × String × Array GoTy) := do
     modify fun s => { s with errorType := errName }
-    let config ← if configTy.isConstOf ``PUnit then pure none else some <$> goType configTy
+    let config ← if configTy.isConstOf ``PUnit then pure none else some <$> goValueType configTy "the Config"
     let some (.inductInfo ind) := (← getEnv).find? opName | throwError "{opName} is not an inductive"
     let mut ops := #[]
     for c in ind.ctors do
@@ -377,7 +405,7 @@ def collectServiceExpr (svc : Expr) (decl : Name) (external : List (NameSet × S
           let go := escapeLocal ["ctx"] d.userName
           return { lean := d.userName, go, ty := ← goType d.type, ref : GoField }
         let r ← whnfD (mkApp respFn (mkAppN (Lean.mkConst c) xs))
-        let resp ← if r.isConstOf ``PUnit then pure none else some <$> goType r
+        let resp ← if r.isConstOf ``PUnit then pure none else some <$> goValueType r s!"{c}'s answer"
         return { ctor := c, name := goName c.getString!, doc := ← docOf c, args, resp : GoOp }
       ops := ops.push op
     let some (.inductInfo errInd) := (← getEnv).find? errName

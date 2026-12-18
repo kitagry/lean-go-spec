@@ -3,6 +3,7 @@
 package notes
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"io"
@@ -21,7 +22,7 @@ func NewHTTPHandler(h Handler) http.Handler {
 		if !httpDecode(w, r, &req) {
 			return
 		}
-		got, err := h.Add(r.Context(), req.Text)
+		got, err := h.Add(r.Context(), req.Text, req.Title, req.Tags)
 		httpReply(w, got, err)
 	})
 	mux.HandleFunc("POST /get", func(w http.ResponseWriter, r *http.Request) {
@@ -45,11 +46,13 @@ func NewHTTPHandler(h Handler) http.Handler {
 
 // addRequest is the body of POST /add.
 type addRequest struct {
-	Text string `json:"text"`
+	Text  string             `json:"text"`
+	Title Optional[string]   `json:"title,omitzero"`
+	Tags  Optional[[]string] `json:"tags,omitzero"`
 }
 
 func (x *addRequest) UnmarshalJSON(b []byte) error {
-	m, err := decodeObject(b, "addRequest", "text")
+	m, err := decodeObject(b, "addRequest", "text", "title", "tags")
 	if err != nil {
 		return err
 	}
@@ -62,6 +65,33 @@ func (x *addRequest) UnmarshalJSON(b []byte) error {
 		if err := decodeNotNull(raw, "addRequest.text", &v.Text); err != nil {
 			return err
 		}
+	}
+	if raw, ok := m["title"]; ok {
+		if raw.Kind() == 'n' {
+			return errOptionalNull("addRequest.title")
+		}
+		if err := decodeNotNull(raw, "addRequest.title", &v.Title.Val); err != nil {
+			return err
+		}
+		v.Title.Set = true
+	}
+	if raw, ok := m["tags"]; ok {
+		if raw.Kind() == 'n' {
+			return errOptionalNull("addRequest.tags")
+		}
+		{
+			var elems2 []jsontext.Value
+			if err := decodeNotNull(raw, "addRequest.tags", &elems2); err != nil {
+				return err
+			}
+			v.Tags.Val = make([]string, len(elems2))
+			for i2, elem2 := range elems2 {
+				if err := decodeNotNull(elem2, "addRequest.tags", &v.Tags.Val[i2]); err != nil {
+					return err
+				}
+			}
+		}
+		v.Tags.Set = true
 	}
 	*x = v
 	return nil

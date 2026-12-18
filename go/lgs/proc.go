@@ -96,7 +96,7 @@ func (p *Proc) Call(req any) (Reply, error) {
 // CallRaw is Call that returns a protocol error as the reply it is: the HTTP
 // test expects one for a malformed request.
 func (p *Proc) CallRaw(req any) (Reply, error) {
-	b, err := json.Marshal(req)
+	b, err := json.Marshal(StripAbsent(req))
 	if err != nil {
 		return Reply{}, err
 	}

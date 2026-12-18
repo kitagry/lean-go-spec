@@ -91,14 +91,14 @@ def mkStructInstance (structName : Name) : TermElabM Command := do
             ($validate v).mapError LeanGoSpec.DecodeError.invalid)
     else
       `(instance : LeanGoSpec.Api $tyId where
-          enc := fun $x => Lean.Json.mkObj [$[($keys, LeanGoSpec.Api.enc $projs)],*]
+          enc := fun $x => LeanGoSpec.objOf [$[LeanGoSpec.member $keys $projs],*]
           dec := fun $j => do
             LeanGoSpec.onlyKeys $j [$keys,*]
             $[let $vars:ident ← $getters:term]*
             ($validate $vars*).mapError LeanGoSpec.DecodeError.invalid)
   else
     `(instance : LeanGoSpec.Api $tyId where
-        enc := fun $x => Lean.Json.mkObj [$[($keys, LeanGoSpec.Api.enc $projs)],*]
+        enc := fun $x => LeanGoSpec.objOf [$[LeanGoSpec.member $keys $projs],*]
         dec := fun $j => do
           LeanGoSpec.onlyKeys $j [$keys,*]
           $[let $vars:ident ← $getters:term]*
@@ -131,8 +131,8 @@ def mkInductInstance (indName : Name) : TermElabM Command := do
       let vars := fs.map fun f => mkIdent (Name.mkSimple s!"f_{f}")
       let keys := fs.map fun f => Syntax.mkStrLit f.toString
       `(Lean.Parser.Term.matchAltExpr| | @$(mkIdent c):ident $vars:ident* =>
-          Lean.Json.mkObj ((LeanGoSpec.tagKey, Lean.Json.str $(tags[i]!)) ::
-            [$[($keys, LeanGoSpec.Api.enc $vars)],*]))
+          LeanGoSpec.objOf (some (LeanGoSpec.tagKey, Lean.Json.str $(tags[i]!)) ::
+            [$[LeanGoSpec.member $keys $vars],*]))
     let decRhs ← ctors.mapM fun (c, fs) => do
       let vars := fs.map fun f => mkIdent (Name.mkSimple s!"f_{f}")
       let getters ← fs.mapM fun f => `(LeanGoSpec.field $j $(Syntax.mkStrLit f.toString))

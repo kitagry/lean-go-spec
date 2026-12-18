@@ -20,7 +20,15 @@ func TestHTTP(t *testing.T) {
 		t.Repeat(map[string]func(*rapid.T){
 			"add": func(t *rapid.T) {
 				_, textRaw, _ := lgs.Value(rapid.StringOfN(rapid.RuneFrom([]rune("aあ")), 0, 3, -1).Draw(t, "text"))
-				body := lgs.Mutate(t, map[string]any{"text": textRaw})
+				_, titleRaw, _ := lgs.DrawOptional(t, "title", func(t *rapid.T, label string) (string, any, bool) {
+					return lgs.Value(rapid.StringOfN(rapid.RuneFrom([]rune("aあ")), 0, 3, -1).Draw(t, label))
+				}, func(v string, set bool) Optional[string] { return Optional[string]{Val: v, Set: set} })
+				_, tagsRaw, _ := lgs.DrawOptional(t, "tags", func(t *rapid.T, label string) ([]string, any, bool) {
+					return lgs.DrawList(t, label, func(t *rapid.T, label string) (string, any, bool) {
+						return lgs.Value(rapid.StringOfN(rapid.RuneFrom([]rune("aあ")), 0, 3, -1).Draw(t, label))
+					})
+				}, func(v []string, set bool) Optional[[]string] { return Optional[[]string]{Val: v, Set: set} })
+				body := lgs.Mutate(t, map[string]any{"text": textRaw, "title": titleRaw, "tags": tagsRaw})
 				if got, ok := lgs.CheckHTTP[NoteID](t, m, "add", body, srv, true); ok {
 					refs.SeenIn(got)
 				}

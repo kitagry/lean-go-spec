@@ -30,6 +30,8 @@ structure RoutesInfo where
   renames : List (String × String)
   lenient : Bool
   reset : Option String
+  ignoreKeys : List String
+  nullAsAbsent : Bool
 
 def natLit (e : Expr) : MetaM Nat := do
   match ← evalNat (← instantiateMVars e) with
@@ -64,7 +66,10 @@ def readRoutes (routes : Name) : MetaM RoutesInfo := do
   let reset ← match (← field ``Routes.reset).getAppFnArgs with
     | (``Option.some, #[_, p]) => some <$> stringLit p
     | _ => pure none
-  return ⟨routes, rs, errors, ← natLit (← field ``Routes.idBase), renames, lenient, reset⟩
+  let ignoreKeys ← (← readList (← field ``Routes.ignoreKeys)).mapM stringLit
+  let nullAsAbsent := (← field ``Routes.nullAsAbsent).isConstOf ``Bool.true
+  return ⟨routes, rs, errors, ← natLit (← field ``Routes.idBase), renames, lenient, reset,
+    ignoreKeys, nullAsAbsent⟩
 
 /-- The `@[api_routes]` value in `mod` for the service `svc`, if any. -/
 def findRoutes (env : Environment) (mod : Name) (svc : Name) : MetaM (Option Name) := do
@@ -97,6 +102,8 @@ def routeOf (routes : RoutesInfo) (op : GoOp) :
   let some r := routes.routes.find? (·.op == tag)
     | throw s!"{routes.decl} has no route for the operation {tag}"
   let inPath := op.args.filter fun a => (r.path.splitOn s!"\{{a.lean}}").length > 1
+  if let some a := inPath.find? (· matches { ty := .optional .., .. }) then
+    throw s!"{routes.decl}: {tag}'s argument {a.lean} is an Optional, which a path cannot leave out"
   return (r, inPath, op.args.filter fun a => !inPath.any (·.lean == a.lean))
 
 /-- The Go value of a route's success statuses. -/
@@ -112,7 +119,7 @@ partial def containsId (info : ServiceInfo) : GoTy → Bool
     | some (.id ..) => true
     | some (.struct _ _ _ fields) | some (.entity _ _ _ fields _) => fields.any (containsId info ·.ty)
     | _ => false
-  | .slice t | .ptr t => containsId info t
+  | .slice t | .ptr t | .optional _ t => containsId info t
   | .prim _ => false
 
 def isIdTy (info : ServiceInfo) : GoTy → Bool
@@ -193,6 +200,19 @@ def renderRouteRequests (info : ServiceInfo) (routes : RoutesInfo) (model : Mode
   if cases == 0 then out := out ++ "\t\t_ = rc\n"
   return out ++ "\t})\n}\n"
 
+/-- The JSON keys of the service's `Optional` values: the fields of its types
+and the arguments of its operations. A null under one of these is an absent
+value on a `nullAsAbsent` server. -/
+def optionalKeys (info : ServiceInfo) : Array String :=
+  let isOpt (f : GoField) := f matches { ty := .optional .., .. }
+  let fields := info.collected.decls.flatMap fun
+    | .entity _ _ _ fs _ | .struct _ _ _ fs => fs.filter isOpt
+    | _ => #[]
+  let args := info.ops.flatMap fun op => op.args.filter isOpt
+  (fields ++ args).foldl (init := #[]) fun acc f =>
+    let k := f.lean.toString
+    if acc.contains k then acc else acc.push k
+
 /-- Each status names one error, and none is a route's success, or a client
 could not tell the answers apart (and the Go map literal would not compile). -/
 def checkStatuses (routes : RoutesInfo) : Except String Unit := do
@@ -227,7 +247,12 @@ def renderClient (info : ServiceInfo) (routes : RoutesInfo) (src : Name) (pkg : 
   let idTypes := ", ".intercalate (ids.toList.map (s!"reflect.TypeFor[{·}]()"))
   out := out ++ s!"var routeShape = lgs.RouteShape\{\n\tErrors: map[int]string\{{errs}},\n" ++
     s!"\tRenames: map[string]string\{{renames}},\n\tOptions: {options},\n" ++
-    (if shifted then s!"\tIDBase: {routes.idBase},\n\tIDTypes: []reflect.Type\{{idTypes}},\n" else "") ++ "}\n\n"
+    (if shifted then s!"\tIDBase: {routes.idBase},\n\tIDTypes: []reflect.Type\{{idTypes}},\n" else "") ++
+    (if routes.ignoreKeys.isEmpty then "" else
+      s!"\tIgnoreKeys: []string\{{", ".intercalate (routes.ignoreKeys.map goString)}},\n") ++
+    (if routes.nullAsAbsent then
+      s!"\tNullAsAbsent: true,\n\tOptionalKeys: []string\{{", ".intercalate ((optionalKeys info).map goString).toList}},\n"
+     else "") ++ "}\n\n"
   out := out ++ "func routePathArg(v any) string {\n\ts, err := (lgs.RouteClient{Shape: &routeShape}).PathArg(v)\n" ++
     "\tif err != nil {\n\t\tpanic(err)\n\t}\n\treturn s\n}\n\n"
   for op in info.ops do

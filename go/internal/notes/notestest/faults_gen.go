@@ -24,8 +24,8 @@ func isSpecErr(err error) bool {
 	return errors.As(err, &e)
 }
 
-func (f faulty) Add(ctx context.Context, text string) (notes.NoteID, error) {
-	return lgs.Call(f.n, isSpecErr, func() (notes.NoteID, error) { return f.h.Add(ctx, text) })
+func (f faulty) Add(ctx context.Context, text string, title notes.Optional[string], tags notes.Optional[[]string]) (notes.NoteID, error) {
+	return lgs.Call(f.n, isSpecErr, func() (notes.NoteID, error) { return f.h.Add(ctx, text, title, tags) })
 }
 
 func (f faulty) Get(ctx context.Context, id notes.NoteID) (notes.NoteView, error) {

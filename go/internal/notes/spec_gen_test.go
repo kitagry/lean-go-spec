@@ -16,7 +16,7 @@ import (
 //
 //	func newTestHandler() Handler
 
-const specHash = "6070890429482870423"
+const specHash = "8064133115827285454"
 
 func TestSpec(t *testing.T) {
 	m := lgs.StartModel(t, lgs.ModelPath("NOTES_MODEL", "../../../lean/.lake/build/bin", "notes-model"), specHash)
@@ -28,8 +28,20 @@ func TestSpec(t *testing.T) {
 		t.Repeat(map[string]func(*rapid.T){
 			"add": func(t *rapid.T) {
 				text, textRaw, _ := lgs.Value(rapid.StringOfN(rapid.RuneFrom([]rune("aあ")), 0, 3, -1).Draw(t, "text"))
-				op := lgs.Op("add", "text", textRaw)
-				got, err := h.Add(ctx, text)
+				title, titleRaw, titleOK := lgs.DrawOptional(t, "title", func(t *rapid.T, label string) (string, any, bool) {
+					return lgs.Value(rapid.StringOfN(rapid.RuneFrom([]rune("aあ")), 0, 3, -1).Draw(t, label))
+				}, func(v string, set bool) Optional[string] { return Optional[string]{Val: v, Set: set} })
+				tags, tagsRaw, tagsOK := lgs.DrawOptional(t, "tags", func(t *rapid.T, label string) ([]string, any, bool) {
+					return lgs.DrawList(t, label, func(t *rapid.T, label string) (string, any, bool) {
+						return lgs.Value(rapid.StringOfN(rapid.RuneFrom([]rune("aあ")), 0, 3, -1).Draw(t, label))
+					})
+				}, func(v []string, set bool) Optional[[]string] { return Optional[[]string]{Val: v, Set: set} })
+				op := lgs.Op("add", "text", textRaw, "title", titleRaw, "tags", tagsRaw)
+				if !(titleOK && tagsOK) {
+					lgs.ExpectInvalid(t, m, op)
+					return
+				}
+				got, err := h.Add(ctx, text, title, tags)
 				lgs.Check[Err](t, m, op, got, err)
 				if err == nil {
 					refs.SeenIn(got)
