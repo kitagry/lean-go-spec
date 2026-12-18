@@ -2,9 +2,14 @@ package lgs
 
 import (
 	"encoding/json/jsontext"
+	"errors"
+	"io/fs"
+	"net/http"
+	"os"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"pgregory.net/rapid"
 )
 
 // Keys are renamed at any depth, and only keys: a string value equal to a key stays.
@@ -47,6 +52,41 @@ func TestShiftRaw(t *testing.T) {
 	} {
 		if diff := cmp.Diff(tc.want, ShiftRaw(tc.in, 1)); diff != "" {
 			t.Errorf("ShiftRaw(%v, 1) (-want +got):\n%s", tc.in, diff)
+		}
+	}
+}
+
+// A case's directory exists while the case runs and is gone after it.
+func TestCaseTempDir(t *testing.T) {
+	var dirs []string
+	rapid.Check(t, func(t *rapid.T) {
+		dir := NewCase(t).TempDir()
+		if _, err := os.Stat(dir); err != nil {
+			t.Fatal(err)
+		}
+		dirs = append(dirs, dir)
+	})
+	for _, dir := range dirs {
+		if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s is still there after its case: %v", dir, err)
+		}
+	}
+}
+
+// A -header value reads $VAR from the environment; a variable that is not set,
+// or a header without a name, is an error rather than an empty credential.
+func TestHeaderFlags(t *testing.T) {
+	t.Setenv("LGS_TEST_TOKEN", "secret")
+	h := headerFlags{}
+	if err := h.Set("Authorization: Bearer $LGS_TEST_TOKEN"); err != nil {
+		t.Fatal(err)
+	}
+	if got := http.Header(h).Get("Authorization"); got != "Bearer secret" {
+		t.Errorf("Authorization = %q, want %q", got, "Bearer secret")
+	}
+	for _, v := range []string{"Authorization: Bearer $LGS_TEST_UNSET", ": x", "no colon"} {
+		if err := (headerFlags{}).Set(v); err == nil {
+			t.Errorf("Set(%q) = nil, want an error", v)
 		}
 	}
 }

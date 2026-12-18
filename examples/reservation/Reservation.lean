@@ -154,5 +154,6 @@ def routes : Routes where
   renames := [("id", "reservation_id")]
   lenient := true
   reset := some "/reset"
+  alsoHandler := true                  -- TestSpec and TestHTTP too, on NewMemoryHandler
 
 end Examples.Reservation

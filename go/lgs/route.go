@@ -12,6 +12,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -50,9 +51,16 @@ type RouteShape struct {
 
 // RouteClient calls a server at Base.
 type RouteClient struct {
-	Base   string
+	Base string
+	// Header is added to every request (credentials).
+	Header http.Header
 	Client *http.Client
 	Shape  *RouteShape
+}
+
+// NewRouteClient calls srv through routes of shape sh.
+func NewRouteClient(srv Server, sh *RouteShape) RouteClient {
+	return RouteClient{Base: srv.URL, Header: srv.Header, Client: http.DefaultClient, Shape: sh}
 }
 
 // PathArg is v as it appears in a path: its JSON form, without quotes for a
@@ -98,6 +106,7 @@ func (rc RouteClient) do(ctx context.Context, method, path string, body any) (re
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	addHeader(req, rc.Header)
 	resp, err = rc.Client.Do(req)
 	if err != nil {
 		return nil, nil, nil, err
@@ -438,10 +447,77 @@ func RawPathArg(v any, shift uint64) string {
 
 var baseURL = flag.String("base-url", "", "drive the server at this URL in the generated server tests, instead of newTestServer's")
 
-// ServerURL is the base URL of the server a case drives: with -base-url, that
-// server, put back to the start by POSTing configRaw to resetPath (which the
-// spec's routes declare); else a fresh one from start.
-func ServerURL(t *rapid.T, resetPath string, configRaw any, start func() string) string {
+// headerFlags are the -header flags: "Name: value", the value with $VAR
+// expanded, so a secret stays in the environment.
+type headerFlags http.Header
+
+func (h headerFlags) String() string { return fmt.Sprint(http.Header(h)) }
+
+func (h headerFlags) Set(v string) error {
+	name, value, ok := strings.Cut(v, ":")
+	name = strings.TrimSpace(name)
+	if !ok || name == "" {
+		return fmt.Errorf("-header %q: want \"Name: value\"", v)
+	}
+	// An unset variable would send an empty credential, and the server's 401
+	// would not say why.
+	var unset []string
+	value = os.Expand(strings.TrimSpace(value), func(k string) string {
+		s, ok := os.LookupEnv(k)
+		if !ok {
+			unset = append(unset, "$"+k)
+		}
+		return s
+	})
+	if len(unset) > 0 {
+		return fmt.Errorf("-header %s: %s not set", name, strings.Join(unset, ", "))
+	}
+	http.Header(h).Add(name, value)
+	return nil
+}
+
+var baseHeader = headerFlags{}
+
+func init() {
+	flag.Var(baseHeader, "header", "with -base-url, a header for every request (\"Authorization: Bearer $TOKEN\"); repeat for more")
+}
+
+// Server is a server a case drives: its base URL, and the headers every
+// request carries (credentials). newTestServer returns one.
+type Server struct {
+	URL    string
+	Header http.Header
+}
+
+// Case is a case of a generated server test: a rapid.T with what starting a
+// server needs, such as a directory that is removed when the case ends.
+type Case struct{ *rapid.T }
+
+// NewCase wraps t.
+func NewCase(t *rapid.T) *Case { return &Case{t} }
+
+// TempDir is a new directory, removed when the case ends.
+func (c *Case) TempDir() string {
+	dir, err := os.MkdirTemp("", "lgs-case-")
+	if err != nil {
+		c.Fatal(err)
+	}
+	c.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+func addHeader(req *http.Request, h http.Header) {
+	for name, values := range h {
+		for _, v := range values {
+			req.Header.Add(name, v)
+		}
+	}
+}
+
+// ServerAt is the server a case drives: with -base-url, that server (with the
+// -header flags), put back to the start by POSTing configRaw to resetPath
+// (which the spec's routes declare); else a fresh one from start.
+func ServerAt(t *rapid.T, resetPath string, configRaw any, start func() Server) Server {
 	if *baseURL == "" {
 		return start()
 	}
@@ -458,6 +534,7 @@ func ServerURL(t *rapid.T, resetPath string, configRaw any, start func() string)
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	addHeader(req, http.Header(baseHeader))
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -467,5 +544,5 @@ func ServerURL(t *rapid.T, resetPath string, configRaw any, start func() string)
 	if resp.StatusCode/100 != 2 {
 		t.Fatalf("POST %s %s: reset answers %d: %s", u, b, resp.StatusCode, body)
 	}
-	return *baseURL
+	return Server{URL: *baseURL, Header: http.Header(baseHeader).Clone()}
 }

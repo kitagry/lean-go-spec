@@ -32,6 +32,7 @@ structure RoutesInfo where
   reset : Option String
   ignoreKeys : List String
   nullAsAbsent : Bool
+  alsoHandler : Bool
 
 def natLit (e : Expr) : MetaM Nat := do
   match ← evalNat (← instantiateMVars e) with
@@ -68,8 +69,9 @@ def readRoutes (routes : Name) : MetaM RoutesInfo := do
     | _ => pure none
   let ignoreKeys ← (← readList (← field ``Routes.ignoreKeys)).mapM stringLit
   let nullAsAbsent := (← field ``Routes.nullAsAbsent).isConstOf ``Bool.true
+  let alsoHandler := (← field ``Routes.alsoHandler).isConstOf ``Bool.true
   return ⟨routes, rs, errors, ← natLit (← field ``Routes.idBase), renames, lenient, reset,
-    ignoreKeys, nullAsAbsent⟩
+    ignoreKeys, nullAsAbsent, alsoHandler⟩
 
 /-- The `@[api_routes]` value in `mod` for the service `svc`, if any. -/
 def findRoutes (env : Environment) (mod : Name) (svc : Name) : MetaM (Option Name) := do
@@ -128,14 +130,14 @@ def isIdTy (info : ServiceInfo) : GoTy → Bool
     | _ => false
   | _ => false
 
-/-- The server's base URL for one case: the one `-base-url` names, reset to the
-config, or a fresh server from the package's `newTestServer`. -/
+/-- The server of one case (`lgs.Server`): the one `-base-url` names, reset to
+the config, or a fresh server from the package's `newTestServer`. -/
 def serverURLExpr (info : ServiceInfo) (routes : RoutesInfo) : String :=
   let (args, raw) := if info.config.isSome then (", config", "configRaw") else ("", "nil")
   let reset := match routes.reset with
     | some p => goString p
     | none => "\"\""
-  s!"lgs.ServerURL(t, {reset}, {raw}, func() string \{ return newTestServer(t{args}) })"
+  s!"lgs.ServerAt(t, {reset}, {raw}, func() lgs.Server \{ return newTestServer(lgs.NewCase(t){args}) })"
 
 /-- `TestServerRequests`: requests, some broken on purpose, sent to the server's
 own routes, with the server's own status codes and field names. Path arguments
@@ -158,7 +160,7 @@ def renderRouteRequests (info : ServiceInfo) (routes : RoutesInfo) (model : Mode
       "\t\tif !ok {\n\t\t\tt.Skip(\"the config breaks its rules\")\n\t\t}\n" ++
       "\t\trefs.SeenCounts(m.Reset(t, configRaw))\n"
   | none => out := out ++ "\t\trefs.SeenCounts(m.Reset(t, nil))\n"
-  out := out ++ s!"\t\trc := lgs.RouteClient\{Base: {serverURLExpr info routes}, Client: http.DefaultClient, Shape: &routeShape}\n"
+  out := out ++ s!"\t\trc := lgs.NewRouteClient({serverURLExpr info routes}, &routeShape)\n"
   out := out ++ "\t\tt.Repeat(map[string]func(*rapid.T){\n"
   let mutate := if routes.lenient then "lgs.MutateKnownKeys" else "lgs.Mutate"
   let mut cases := 0
@@ -230,10 +232,10 @@ def renderClient (info : ServiceInfo) (routes : RoutesInfo) (src : Name) (pkg : 
   let ids := info.collected.decls.filterMap fun
     | .id _ name => if name.contains '.' then none else some name
     | _ => none
-  let mut out := s!"// newHTTPClient is a Handler that calls the server at baseURL through the\n" ++
-    s!"// routes of {routes.decl}.\n" ++
-    "func newHTTPClient(baseURL string) Handler {\n" ++
-    "\treturn &routeHandler{rc: lgs.RouteClient{Base: baseURL, Client: http.DefaultClient, Shape: &routeShape}}\n}\n\n" ++
+  let mut out := s!"// newHTTPClient is a Handler that calls srv through the routes of\n" ++
+    s!"// {routes.decl}.\n" ++
+    "func newHTTPClient(srv lgs.Server) Handler {\n" ++
+    "\treturn &routeHandler{rc: lgs.NewRouteClient(srv, &routeShape)}\n}\n\n" ++
     "type routeHandler struct{ rc lgs.RouteClient }\n\n"
   let errs := ", ".intercalate (routes.errors.map fun (e, n) => s!"{n}: {goString e}")
   let renames := ", ".intercalate (routes.renames.map fun (a, b) => s!"{goString a}: {goString b}")
@@ -282,6 +284,6 @@ def renderClient (info : ServiceInfo) (routes : RoutesInfo) (src : Name) (pkg : 
     | none => out := out ++ s!"\treturn {call "nil"}\n}\n\n"
   let jsonImports := if shifted then ["encoding/json/jsontext", "encoding/json/v2", "reflect"]
     else ["encoding/json/v2"]
-  return header src pkg (["context", "net/http"] ++ jsonImports ++ [lgsPath]) ++ out
+  return header src pkg (["context"] ++ jsonImports ++ [lgsPath]) ++ out
 
 end LeanGoSpec.Gen

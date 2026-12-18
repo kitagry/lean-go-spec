@@ -4,74 +4,12 @@ package notes
 
 import (
 	"reflect"
-	"testing"
 
 	"github.com/kitagry/lean-go-spec/go/lgs"
 	"pgregory.net/rapid"
 )
 
-// TestSpec drives the Handler and the Lean reference model with the same
-// operations and compares every answer. The package must define, in a
-// non-generated _test.go file:
-//
-//	func newTestHandler() Handler
-
-const specHash = "1153892773134613912"
-
-func TestSpec(t *testing.T) {
-	m := lgs.StartModel(t, lgs.ModelPath("NOTES_MODEL", "../../../lean/.lake/build/bin", "notes-model"), specHash)
-	ctx := t.Context()
-	rapid.Check(t, func(t *rapid.T) {
-		refs := lgs.NewRefs(refTables)
-		refs.SeenCounts(m.Reset(t, nil))
-		h := newTestHandler()
-		t.Repeat(map[string]func(*rapid.T){
-			"add": func(t *rapid.T) {
-				text, textRaw, textOK := drawText(t, refs, "text")
-				title, titleRaw, titleOK := lgs.DrawOptional(t, "title", func(t *rapid.T, label string) (string, any, bool) { return lgs.Value(refs.DrawString(t, label, -1)) }, func(v string, set bool) Optional[string] { return Optional[string]{Val: v, Set: set} })
-				tags, tagsRaw, tagsOK := lgs.DrawOptional(t, "tags", func(t *rapid.T, label string) (Tags, any, bool) { return drawTags(t, refs, label) }, func(v Tags, set bool) Optional[Tags] { return Optional[Tags]{Val: v, Set: set} })
-				op := lgs.Op("add", "text", textRaw, "title", titleRaw, "tags", tagsRaw)
-				if !(textOK && titleOK && tagsOK) {
-					lgs.ExpectInvalid(t, m, op)
-					return
-				}
-				got, err := h.Add(ctx, text, title, tags)
-				lgs.Observe[Err](t, m, op, got, err)
-				if err == nil {
-					refs.SeenIn(got)
-				}
-			},
-			"get": func(t *rapid.T) {
-				id, idRaw, _ := lgs.DrawRef[NoteID](t, refs, "Notes.Note", "id")
-				op := lgs.Op("get", "id", idRaw)
-				got, err := h.Get(ctx, id)
-				lgs.Observe[Err](t, m, op, got, err)
-				if err == nil {
-					refs.SeenIn(got)
-				}
-			},
-			"next": func(t *rapid.T) {
-				op := lgs.Op("next")
-				got, err := h.Next(ctx)
-				lgs.Observe[Err](t, m, op, got, err)
-				if err == nil {
-					refs.SeenIn(got)
-				}
-			},
-			"edit": func(t *rapid.T) {
-				id, idRaw, _ := lgs.DrawRef[NoteID](t, refs, "Notes.Note", "id")
-				text, textRaw, textOK := drawText(t, refs, "text")
-				version, versionRaw, versionOK := lgs.DrawEcho[Echo](t, refs, "version")
-				op := lgs.Op("edit", "id", idRaw, "text", textRaw, "version", versionRaw)
-				if !(textOK && versionOK) {
-					lgs.ExpectInvalid(t, m, op)
-					return
-				}
-				lgs.Observe[Err](t, m, op, nil, h.Edit(ctx, id, text, version))
-			},
-		})
-	})
-}
+const specHash = "297790868901678699"
 
 func drawText(t *rapid.T, refs *lgs.Refs, label string) (Text, any, bool) {
 	val := refs.DrawString(t, label+".val", 200)

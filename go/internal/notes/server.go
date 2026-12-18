@@ -86,8 +86,9 @@ func (m *memory) Next(context.Context) (*NoteID, error) {
 // out or null; an answer leaves out a title that is not there, and links the
 // note ("self"). It checks its input by hand, as a server does: the text is
 // trimmed and not blank, a tag has 1 to 20 runes and no comma, at most ten
-// tags. NOTES_BUG plants a bug in it.
-func newServer() http.Handler {
+// tags. Every request needs "Authorization: Bearer <key>", else 401.
+// NOTES_BUG plants a bug in it.
+func newServer(key string) http.Handler {
 	bug := os.Getenv("NOTES_BUG")
 	h := &memory{bug: bug}
 	mux := http.NewServeMux()
@@ -194,7 +195,18 @@ func newServer() http.Handler {
 			http.Error(w, err.Error(), http.StatusConflict)
 		}
 	})
-	return mux
+	return requireKey(key, mux)
+}
+
+// requireKey answers 401 to a request without "Authorization: Bearer <key>".
+func requireKey(key string, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+key {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
 }
 
 // checkInput is the server's own input check: "" when the input is fine.

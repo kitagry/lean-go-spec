@@ -64,9 +64,12 @@ func TestDrawStringReuses(t *testing.T) {
 // A long bound is drawn at and past it, cheaply: the string repeats a short one.
 func TestDrawStringLongBound(t *testing.T) {
 	var lens []int
+	// 50 fresh strings a case: with 100 cases, a 2000 or a 2001 is all but sure.
 	rapid.Check(t, func(t *rapid.T) {
-		s := NewRefs(nil).DrawString(t, "s", 2000)
-		lens = append(lens, utf8.RuneCountInString(s))
+		for range 50 {
+			s := NewRefs(nil).DrawString(t, "s", 2000)
+			lens = append(lens, utf8.RuneCountInString(s))
+		}
 	})
 	if !slices.Contains(lens, 2000) || !slices.Contains(lens, 2001) {
 		t.Errorf("never drew 2000 or 2001 runes in %d strings", len(lens))

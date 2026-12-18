@@ -3,7 +3,6 @@
 package notes
 
 import (
-	"net/http"
 	"testing"
 
 	"github.com/kitagry/lean-go-spec/go/lgs"
@@ -13,19 +12,20 @@ import (
 // TestServer drives a server through its HTTP routes, with the generated
 // client, and the Lean reference model with the same operations. The package
 // must define, in a non-generated _test.go file, a function that starts a
-// fresh server for each case and returns its base URL:
+// fresh server for each case and returns its base URL and the headers its
+// requests need (credentials):
 //
-//	func newTestServer(t *rapid.T) string
+//	func newTestServer(t *lgs.Case) lgs.Server
 //
-// With -base-url, the tests drive the server there instead, and reset it
-// before each case through the routes' reset path.
+// With -base-url (and -header), the tests drive the server there instead, and
+// reset it before each case through the routes' reset path.
 func TestServer(t *testing.T) {
 	m := lgs.StartModel(t, lgs.ModelPath("NOTES_MODEL", "../../../lean/.lake/build/bin", "notes-model"), specHash)
 	ctx := t.Context()
 	rapid.Check(t, func(t *rapid.T) {
 		refs := lgs.NewRefs(refTables)
 		refs.SeenCounts(m.Reset(t, nil))
-		h := newHTTPClient(lgs.ServerURL(t, "", nil, func() string { return newTestServer(t) }))
+		h := newHTTPClient(lgs.ServerAt(t, "/reset", nil, func() lgs.Server { return newTestServer(lgs.NewCase(t)) }))
 		t.Repeat(map[string]func(*rapid.T){
 			"add": func(t *rapid.T) {
 				text, textRaw, textOK := drawText(t, refs, "text")
@@ -83,7 +83,7 @@ func TestServerRequests(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		refs := lgs.NewRefs(refTables)
 		refs.SeenCounts(m.Reset(t, nil))
-		rc := lgs.RouteClient{Base: lgs.ServerURL(t, "", nil, func() string { return newTestServer(t) }), Client: http.DefaultClient, Shape: &routeShape}
+		rc := lgs.NewRouteClient(lgs.ServerAt(t, "/reset", nil, func() lgs.Server { return newTestServer(lgs.NewCase(t)) }), &routeShape)
 		t.Repeat(map[string]func(*rapid.T){
 			"add": func(t *rapid.T) {
 				_, textRaw, _ := drawText(t, refs, "text")

@@ -16,7 +16,7 @@ import (
 //
 //	func newTestHandler(config Capacity) Handler
 
-const specHash = "8547731513959391910"
+const specHash = "7802463980632823842"
 
 func TestSpec(t *testing.T) {
 	m := lgs.StartModel(t, lgs.ModelPath("RESERVATION_MODEL", "../.lake/build/bin", "reservation-model"), specHash)

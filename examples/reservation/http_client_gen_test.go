@@ -6,16 +6,15 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"net/http"
 	"reflect"
 
 	"github.com/kitagry/lean-go-spec/go/lgs"
 )
 
-// newHTTPClient is a Handler that calls the server at baseURL through the
-// routes of Examples.Reservation.routes.
-func newHTTPClient(baseURL string) Handler {
-	return &routeHandler{rc: lgs.RouteClient{Base: baseURL, Client: http.DefaultClient, Shape: &routeShape}}
+// newHTTPClient is a Handler that calls srv through the routes of
+// Examples.Reservation.routes.
+func newHTTPClient(srv lgs.Server) Handler {
+	return &routeHandler{rc: lgs.NewRouteClient(srv, &routeShape)}
 }
 
 type routeHandler struct{ rc lgs.RouteClient }

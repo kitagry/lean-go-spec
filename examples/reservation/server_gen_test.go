@@ -3,7 +3,6 @@
 package reservation
 
 import (
-	"net/http"
 	"testing"
 
 	"github.com/kitagry/lean-go-spec/go/lgs"
@@ -13,12 +12,13 @@ import (
 // TestServer drives a server through its HTTP routes, with the generated
 // client, and the Lean reference model with the same operations. The package
 // must define, in a non-generated _test.go file, a function that starts a
-// fresh server for each case and returns its base URL:
+// fresh server for each case and returns its base URL and the headers its
+// requests need (credentials):
 //
-//	func newTestServer(t *rapid.T, config Capacity) string
+//	func newTestServer(t *lgs.Case, config Capacity) lgs.Server
 //
-// With -base-url, the tests drive the server there instead, and reset it
-// before each case through the routes' reset path.
+// With -base-url (and -header), the tests drive the server there instead, and
+// reset it before each case through the routes' reset path.
 func TestServer(t *testing.T) {
 	m := lgs.StartModel(t, lgs.ModelPath("RESERVATION_MODEL", "../.lake/build/bin", "reservation-model"), specHash)
 	ctx := t.Context()
@@ -29,7 +29,7 @@ func TestServer(t *testing.T) {
 			t.Skip("the config breaks its rules")
 		}
 		refs.SeenCounts(m.Reset(t, configRaw))
-		h := newHTTPClient(lgs.ServerURL(t, "/reset", configRaw, func() string { return newTestServer(t, config) }))
+		h := newHTTPClient(lgs.ServerAt(t, "/reset", configRaw, func() lgs.Server { return newTestServer(lgs.NewCase(t), config) }))
 		t.Repeat(map[string]func(*rapid.T){
 			"create": func(t *rapid.T) {
 				seats, seatsRaw, seatsOK := drawSeats(t, refs, "seats")
@@ -85,7 +85,7 @@ func TestServerRequests(t *testing.T) {
 			t.Skip("the config breaks its rules")
 		}
 		refs.SeenCounts(m.Reset(t, configRaw))
-		rc := lgs.RouteClient{Base: lgs.ServerURL(t, "/reset", configRaw, func() string { return newTestServer(t, config) }), Client: http.DefaultClient, Shape: &routeShape}
+		rc := lgs.NewRouteClient(lgs.ServerAt(t, "/reset", configRaw, func() lgs.Server { return newTestServer(lgs.NewCase(t), config) }), &routeShape)
 		t.Repeat(map[string]func(*rapid.T){
 			"create": func(t *rapid.T) {
 				_, seatsRaw, _ := drawSeats(t, refs, "seats")

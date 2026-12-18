@@ -188,6 +188,15 @@ inductive SpecTarget where
   | handler
   | server (url : String)
 
+/-- The drawers of the config and the operations' arguments, and `refTables`:
+`spec_gen_test.go` has them once per package, for the server tests too. -/
+def renderDrawers (info : ServiceInfo) : Except String String := do
+  let mut out := ""
+  let argTys := info.ops.foldl (init := info.config.toArray) fun acc op => acc ++ op.args.map (·.ty)
+  for n in drawersFor info argTys #[] do
+    if let some d := findDecl info n then out := out ++ (← renderDraw info d)
+  return out ++ renderRefTables info
+
 def renderSpecTest (info : ServiceInfo) (src : Name) (pkg : String) (model : ModelExe)
     (hash : String) (target : SpecTarget := .handler) : Except String String := do
   let mut out := ""
@@ -208,10 +217,11 @@ def renderSpecTest (info : ServiceInfo) (src : Name) (pkg : String) (model : Mod
         "// TestServer drives a server through its HTTP routes, with the generated\n" ++
         "// client, and the Lean reference model with the same operations. The package\n" ++
         "// must define, in a non-generated _test.go file, a function that starts a\n" ++
-        "// fresh server for each case and returns its base URL:\n//\n" ++
-        s!"//\tfunc newTestServer(t *rapid.T{sep}{configParam}) string\n//\n" ++
-        "// With -base-url, the tests drive the server there instead, and reset it\n" ++
-        "// before each case through the routes' reset path.\n")
+        "// fresh server for each case and returns its base URL and the headers its\n" ++
+        "// requests need (credentials):\n//\n" ++
+        s!"//\tfunc newTestServer(t *lgs.Case{sep}{configParam}) lgs.Server\n//\n" ++
+        "// With -base-url (and -header), the tests drive the server there instead, and\n" ++
+        "// reset it before each case through the routes' reset path.\n")
   out := out ++ doc
   out := out ++ s!"func {testName}(t *testing.T) \{\n" ++
     s!"\tm := lgs.StartModel(t, lgs.ModelPath({goString model.env}, {goString model.bin}, {goString model.exe}), specHash)\n" ++
@@ -251,15 +261,23 @@ def renderSpecTest (info : ServiceInfo) (src : Name) (pkg : String) (model : Mod
   out := out ++ "\t\t})\n\t})\n}\n\n"
   match target with
   | .handler =>
-    -- The drawers and refTables, once per package (the server test uses them too).
-    let argTys := info.ops.foldl (init := info.config.toArray) fun acc op => acc ++ op.args.map (·.ty)
-    for n in drawersFor info argTys #[] do
-      if let some d := findDecl info n then out := out ++ (← renderDraw info d)
-    out := out ++ refTables
+    out := out ++ (← renderDrawers info)
     let imports := ["testing"] ++ (if hasIds then ["reflect"] else []) ++
       [lgsPath, "pgregory.net/rapid"]
     return header src pkg imports ++ out
   | .server _ =>
-    return header src pkg ["net/http", "testing", lgsPath, "pgregory.net/rapid"] ++ out
+    return header src pkg ["testing", lgsPath, "pgregory.net/rapid"] ++ out
+
+/-- `spec_gen_test.go` of a service tested through its server only: no
+`TestSpec`, but what the server tests share with it (the spec's hash, the
+drawers, `refTables`). -/
+def renderSpecShared (info : ServiceInfo) (src : Name) (pkg : String) (hash : String) :
+    Except String String := do
+  let out := s!"const specHash = {goString hash}\n\n" ++ (← renderDrawers info)
+  -- Only the packages the drawers name: a spec with nothing to draw has none.
+  let uses (p : String) := (out.splitOn p).length > 1
+  let imports := (if uses "reflect." then ["reflect"] else []) ++
+    (if uses "lgs." then [lgsPath] else []) ++ (if uses "rapid." then ["pgregory.net/rapid"] else [])
+  return header src pkg imports ++ out
 
 end LeanGoSpec.Gen

@@ -58,6 +58,10 @@ structure Routes where
   /-- The server reads a `null` as a key that is not there, and may answer one
   so: the tests read a `null` as an absent `Optional` on both sides. -/
   nullAsAbsent : Bool := false
+  /-- The tests drive the server only (`TestServer`, `TestServerRequests`). With
+  `alsoHandler`, the package also gets `TestSpec` and `TestHTTP`, which drive a
+  `Handler` of its own (`newTestHandler`). -/
+  alsoHandler : Bool := false
 
 open Lean in
 initialize apiRoutesAttr : TagAttribute ←

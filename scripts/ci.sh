@@ -48,7 +48,7 @@ for mod in go examples; do
 done
 
 step "the project's name appears only where docs/reference.md (Renaming) lists it"
-allowed='^(lean/LeanGoSpec/Gen/Names\.lean|lean/LeanGoSpecGen\.lean|lean/lakefile\.toml|lean/lake-manifest\.json|examples/lakefile\.toml|examples/lake-manifest\.json|examples/gen\.sh|examples/go\.mod|examples/.*\.go|go/go\.mod|go/lgs/proc\.go|go/internal/fixture/gen\.go|go/internal/pick/gen\.go|go/internal/notes/gen\.go|.*_gen(_test)?\.go|README\.md|CONTRIBUTING\.md|docs/.*|scripts/ci\.sh)$'
+allowed='^(lean/LeanGoSpec/Gen/Names\.lean|lean/LeanGoSpecGen\.lean|lean/lakefile\.toml|lean/lake-manifest\.json|examples/lakefile\.toml|examples/lake-manifest\.json|examples/gen\.sh|examples/go\.mod|examples/.*\.go|go/go\.mod|go/lgs/proc\.go|go/internal/fixture/gen\.go|go/internal/pick/gen\.go|go/internal/notes/gen\.go|go/internal/notes/server_test\.go|.*_gen(_test)?\.go|README\.md|CONTRIBUTING\.md|docs/.*|scripts/ci\.sh)$'
 stray=$(git grep -l -e 'lean-go-spec' | grep -Ev "$allowed" || true)
 if [ -n "$stray" ]; then
   echo "the name is in files the Renaming list does not name:"

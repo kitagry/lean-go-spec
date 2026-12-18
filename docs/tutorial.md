@@ -634,11 +634,14 @@ def routes : Routes where
   errors := [("invalidInput", 400), ("notFound", 404), ("soldOut", 409)]
   idBase := 1
   lenient := true
+  alsoHandler := true
 ```
 
 `{id}` in a path is the argument `id`; the other arguments are the JSON body.
 `idBase := 1` says the server's ids count from 1, and `lenient := true` that it
-ignores keys it does not know.
+ignores keys it does not know. With routes, the tests drive the server only;
+`alsoHandler := true` keeps `TestSpec` and `TestHTTP` on `newTestHandler` too,
+as this tutorial has one.
 
 `tickets/server.go` is such a server:
 
@@ -728,7 +731,8 @@ func writeError(w http.ResponseWriter, err error) {
 }
 ```
 
-`tickets/server_test.go` starts a fresh one for each case:
+`tickets/server_test.go` starts a fresh one for each case, and returns its URL
+(and the headers its requests need, such as credentials; none here):
 
 ```go
 package tickets
@@ -736,13 +740,13 @@ package tickets
 import (
 	"net/http/httptest"
 
-	"pgregory.net/rapid"
+	"github.com/kitagry/lean-go-spec/go/lgs"
 )
 
-func newTestServer(t *rapid.T, c Capacity) string {
+func newTestServer(t *lgs.Case, c Capacity) lgs.Server {
 	srv := httptest.NewServer(NewServer(NewMemory(c)))
 	t.Cleanup(srv.Close)
-	return srv.URL
+	return lgs.Server{URL: srv.URL}
 }
 ```
 
@@ -752,9 +756,9 @@ $ go generate ./...
 wrote tickets/http_client_gen_test.go
 wrote tickets/server_gen_test.go
 $ go test -v -run 'TestServer' ./tickets/
---- PASS: TestServer (0.26s)
---- PASS: TestServerRequests (0.28s)
-ok  	example.com/tickets/tickets	0.551s
+--- PASS: TestServer (0.22s)
+--- PASS: TestServerRequests (0.27s)
+ok  	example.com/tickets/tickets	0.501s
 ```
 
 `TestServer` runs `TestSpec`'s operations through the routes. `TestServerRequests`
@@ -765,17 +769,18 @@ Now forget the `ErrSoldOut` case in `writeError`, a bug `TestSpec` cannot see:
 
 ```
 $ go test -run 'TestServer$' ./tickets/
---- FAIL: TestServer (0.14s)
-    server_gen_test.go:25: [rapid] failed after 1 tests: handler returned an error outside the spec: POST /bookings: unexpected status 500: soldOut
+--- FAIL: TestServer (0.09s)
+    server_gen_test.go:25: [rapid] failed after 5 tests: handler returned an error outside the spec: POST /bookings: unexpected status 500: soldOut
         ...
-    model.go:141: [rapid] draw config.val: 0x0
+    model.go:146: [rapid] draw config.val: 0x0
     server_gen_test.go:33: [rapid] draw action: "book"
     spec_gen_test.go:79: [rapid] draw seats.val: 0x1
 ```
 
 `go test -run TestServer ./tickets/ -args -base-url=http://host:port` drives a
-server that is already running, in any language; the routes then need a `reset`
-path (see the [reference](reference.md#an-existing-http-api)).
+server that is already running, in any language, with `-header 'Authorization:
+Bearer $TOKEN'` for its credentials; the routes then need a `reset` path (see
+the [reference](reference.md#an-existing-http-api)).
 
 ## Next
 

@@ -208,9 +208,9 @@ directory of its generated Go package, whose last element is the package name).
 |---|---|
 | `types_gen.go` | The types, `New<Entity>`, the strict JSON decoding |
 | `api_gen.go` | `Handler`, and `<Callee>Client` for each callee of a caller |
-| `spec_gen_test.go` | `TestSpec`: your Handler and the reference model, operation by operation |
+| `spec_gen_test.go` | `TestSpec`: your Handler and the reference model, operation by operation (with routes, only what the server tests share, unless `alsoHandler`) |
 | `http_gen.go` | `NewHTTPHandler(h Handler) http.Handler` |
-| `http_gen_test.go` | `TestHTTP`: the HTTP layer and the model, with broken requests |
+| `http_gen_test.go` | `TestHTTP`: the HTTP layer and the model, with broken requests (not with routes, unless `alsoHandler`) |
 | `<pkg>test/model_gen.go` | The model as a `Handler`: a callee for a caller's tests |
 | `<pkg>test/faults_gen.go` | `Faulty(h, net)`: a `Handler` that sends every call through faults |
 | `system_gen_test.go` (caller) | `TestSystem`: the caller against the callees' models with faults; the system's invariants after every operation |
@@ -345,22 +345,35 @@ Two more settings fit the server's JSON to the spec's:
 `{arg}` in a path is that argument; the others are the JSON body (a `GET` or a
 `DELETE` takes none). A success answers `ok` (200 by default) with the answer as
 its body; each error of the spec has its own status. You write, in a `_test.go`
-file, a function that starts a fresh server for each case:
+file, a function that starts a fresh server for each case and returns its URL
+and the headers every request needs (credentials):
 
 ```go
-func newTestServer(t *rapid.T, config Capacity) string // its base URL
+func newTestServer(t *lgs.Case, config Capacity) lgs.Server {
+	srv := httptest.NewServer(newServer(key))   // t.TempDir() for a database file
+	t.Cleanup(srv.Close)
+	return lgs.Server{URL: srv.URL, Header: http.Header{"Authorization": {"Bearer " + key}}}
+}
 ```
 
-`TestServer` runs `TestSpec`'s operations through the server's routes.
+`lgs.Case` is the case's `rapid.T`, with `TempDir` (removed when the case ends).
+
+With routes, the tests drive the server only: there is no `TestSpec`,
+`TestHTTP` or `newTestHandler`. `alsoHandler := true` keeps them, for a package
+that has a `Handler` of its own too.
+
+`TestServer` runs the spec's operations through the server's routes.
 `TestServerRequests` sends requests, some broken on purpose (as `TestHTTP`
 breaks them, without unknown keys for a `lenient` server), and checks the
 server answers the `invalidInput` status exactly when the model rejects the
 request. Path arguments are not broken.
 
 `go test -run 'TestServer' -args -base-url=http://host:port` drives a server
-that is already running, in any language, instead of `newTestServer`'s. Before
-each case it `POST`s the config (in the spec's JSON form) to the `reset` path,
-which must put the server back to the start.
+that is already running, in any language, instead of `newTestServer`'s.
+`-header 'Authorization: Bearer $TOKEN'` (repeatable; `$VAR` is read from the
+environment, so a secret stays out of the command line) adds a header to every
+request. Before each case it `POST`s the config (in the spec's JSON form) to
+the `reset` path, which must put the server back to the start.
 
 Other languages can use the reference model alone: start it, `$reset` it and
 send each operation and the server's answer as `$observe` (see
@@ -394,7 +407,7 @@ The names a rename touches, all of them:
 |---|---|
 | The tool and the Go library's import path | `lean/LeanGoSpec/Gen/Names.lean` (`toolName`, `lgsPath`) — the generated code and the codegen's messages take them from there |
 | The lake packages | `lean/lakefile.toml` (`name`, the `lean-go-spec` executable), `examples/lakefile.toml` (`name`, `require`); the `lake-manifest.json` beside each, which `lake update` rewrites |
-| The Go module | `go/go.mod`, `examples/go.mod` (`require`, `replace`), the import paths in the examples' hand-written Go files, the package doc of `go/lgs/proc.go` |
+| The Go module | `go/go.mod`, `examples/go.mod` (`require`, `replace`), the import paths in the examples' hand-written Go files and `go/internal/notes/server_test.go`, the package doc of `go/lgs/proc.go` |
 | The Lean library | the `LeanGoSpec` directory and module names, `import LeanGoSpec...` in specs |
 | The codegen command | `examples/gen.sh`, `go/internal/fixture/gen.go`, `go/internal/pick/gen.go`, `go/internal/notes/gen.go`, the doc comment of `lean/LeanGoSpecGen.lean` |
 | Generated Go files (`*_gen.go`, `*_gen_test.go`) | none to edit: `go generate` rewrites them from `Names.lean` |

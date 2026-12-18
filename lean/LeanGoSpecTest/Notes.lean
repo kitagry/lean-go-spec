@@ -169,5 +169,6 @@ def routes : Routes where
   lenient := true
   ignoreKeys := ["self"]
   nullAsAbsent := true
+  reset := some "/reset"
 
 end Notes

@@ -573,9 +573,10 @@ def routes : Routes where
   errors := [("invalidInput", 400), ("notFound", 404), ("soldOut", 409)]
   idBase := 1
   lenient := true
+  alsoHandler := true
 ```
 
-パスの中の `{id}` は引数 `id` に対応し、ほかの引数は JSON のリクエストボディになります。`idBase := 1` はサーバーの ID が 1 から始まることを、`lenient := true` はサーバーが未知のキーを無視することを表します。
+パスの中の `{id}` は引数 `id` に対応し、ほかの引数は JSON のリクエストボディになります。`idBase := 1` はサーバーの ID が 1 から始まることを、`lenient := true` はサーバーが未知のキーを無視することを表します。ルートを宣言すると、テストはサーバーだけを対象にします。このチュートリアルには `newTestHandler` があるので、`alsoHandler := true` で `TestSpec` と `TestHTTP` も残します。
 
 このルートに従うサーバーを `tickets/server.go` に書きます:
 
@@ -665,7 +666,7 @@ func writeError(w http.ResponseWriter, err error) {
 }
 ```
 
-`tickets/server_test.go` で、テストケースごとに新しいサーバーを起動します:
+`tickets/server_test.go` で、テストケースごとに新しいサーバーを起動し、その URL を返します (認証情報など、リクエストに必要なヘッダーも返せます。ここでは不要です):
 
 ```go
 package tickets
@@ -673,13 +674,13 @@ package tickets
 import (
 	"net/http/httptest"
 
-	"pgregory.net/rapid"
+	"github.com/kitagry/lean-go-spec/go/lgs"
 )
 
-func newTestServer(t *rapid.T, c Capacity) string {
+func newTestServer(t *lgs.Case, c Capacity) lgs.Server {
 	srv := httptest.NewServer(NewServer(NewMemory(c)))
 	t.Cleanup(srv.Close)
-	return srv.URL
+	return lgs.Server{URL: srv.URL}
 }
 ```
 
@@ -689,9 +690,9 @@ $ go generate ./...
 wrote tickets/http_client_gen_test.go
 wrote tickets/server_gen_test.go
 $ go test -v -run 'TestServer' ./tickets/
---- PASS: TestServer (0.26s)
---- PASS: TestServerRequests (0.28s)
-ok  	example.com/tickets/tickets	0.551s
+--- PASS: TestServer (0.22s)
+--- PASS: TestServerRequests (0.27s)
+ok  	example.com/tickets/tickets	0.501s
 ```
 
 `TestServer` は `TestSpec` と同じ操作を、ルートを通して実行します。`TestServerRequests` は、一部をわざと壊したリクエストを送り、参照モデルがリクエストを拒むかどうかと、サーバーが 400 を返すかどうかが一致することを確かめます。
@@ -700,15 +701,15 @@ ok  	example.com/tickets/tickets	0.551s
 
 ```
 $ go test -run 'TestServer$' ./tickets/
---- FAIL: TestServer (0.14s)
-    server_gen_test.go:25: [rapid] failed after 1 tests: handler returned an error outside the spec: POST /bookings: unexpected status 500: soldOut
+--- FAIL: TestServer (0.09s)
+    server_gen_test.go:25: [rapid] failed after 5 tests: handler returned an error outside the spec: POST /bookings: unexpected status 500: soldOut
         ...
-    model.go:141: [rapid] draw config.val: 0x0
+    model.go:146: [rapid] draw config.val: 0x0
     server_gen_test.go:33: [rapid] draw action: "book"
     spec_gen_test.go:79: [rapid] draw seats.val: 0x1
 ```
 
-`go test -run TestServer ./tickets/ -args -base-url=http://host:port` とすると、すでに起動しているサーバー (実装言語は問いません) をテストします。その場合、ルートに `reset` のパスが必要です ([リファレンス](../reference.md#an-existing-http-api) を参照してください)。
+`go test -run TestServer ./tickets/ -args -base-url=http://host:port` とすると、すでに起動しているサーバー (実装言語は問いません) をテストします。その場合、ルートに `reset` のパスが必要です ([リファレンス](../reference.md#an-existing-http-api) を参照してください)。認証情報は `-header 'Authorization: Bearer $TOKEN'` で渡せます。
 
 ## 次に読むもの
 
