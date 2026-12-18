@@ -329,10 +329,88 @@ def huntTextOf (svc : Service) (g : svc.Gens) (cases : Nat)
       generator never satisfied its rules"
   | (none, n) => .ok s!"no invariant broke in {n} scenarios"
 
-/-- What `#hunt` prints: a service with choices is hunted with its choices. -/
-def huntText (svc : Service) (g : svc.Gens) (cases : Nat) : Except String String :=
+/-! ## The clock
+
+A service with a clock (`Service.clock`) is hunted as `ticking`: between its
+operations the clock moves by one of the clock's steps, so states that only
+time reaches (a day that begins again, an item due again) are hunted too. -/
+
+/-- `svc` with an operation `.inr d` more: the clock moves `d` seconds. -/
+def _root_.LeanGoSpec.Service.ticking (svc : Service) (c : Clock svc.State) : Service :=
+  let _ := svc.configApi
+  let _ := svc.opApi
+  let _ := svc.errorApi
+  { name := svc.name
+    Config := svc.Config
+    State := svc.State
+    init := svc.init
+    Op := svc.Op ⊕ Nat
+    Resp := fun | .inl op => svc.Resp op | .inr _ => Unit
+    Error := svc.Error
+    step := fun s op => match op with
+      | .inl op => svc.step s op
+      | .inr d => .ok (c.advance s d, ())
+    invariants := svc.invariants
+    tables := svc.tables
+    clock := some c
+    opApi := { enc := fun | .inl op => Api.enc op
+                          | .inr d => Json.mkObj [(tagKey, "advance"), ("seconds", toJson d)],
+               dec := fun _ => .error (.shape "a ticking operation is not decoded") }
+    respApi := fun | .inl op => svc.respApi op | .inr _ => inferInstanceAs (Api Unit)
+    Choice := fun | .inl op => svc.Choice op | .inr _ => Unit
+    stepWith := svc.stepWith.map fun f s op ch => match op, ch with
+      | .inl op, ch => f s op ch
+      | .inr d, () => some (.ok (c.advance s d, ()))
+    candidates := fun s op => match op with
+      | .inl op => svc.candidates s op
+      | .inr _ => [()]
+    reveal := fun op r => match op with
+      | .inl op => svc.reveal op r
+      | .inr _ => none
+    choiceApi := fun | .inl op => svc.choiceApi op | .inr _ => inferInstanceAs (Api Unit)
+    answerEq := fun | .inl op => svc.answerEq op | .inr _ => fun _ _ => true
+    errorEq := svc.errorEq
+    checkWith := svc.checkWith.map fun f s op out => match op, out with
+      | .inl op, out => f s op out
+      | .inr d, _ => some (c.advance s d) }
+
+/-- The generators of `svc.ticking c`: `svc`'s operations, and one time in four
+before one of them, the clock moving by one of `c.steps`. -/
+def withTicks {svc : Service} (g : svc.Gens) (c : Clock svc.State) : (svc.ticking c).Gens :=
+  let steps := if c.steps.isEmpty then #[Time.minute] else c.steps.toArray
+  let tick : Gen Nat := do
+    let i ← genNatUpTo (steps.size - 1)
+    return steps[i]!
+  let lift : svc.Op → (svc.ticking c).Op := .inl
+  { config := g.config
+    op := ⟨fun rows => do
+        if (← genNatUpTo 3) == 0 then return .inr (← tick) else return lift (← g.op.genWith rows),
+      fun f op => match op with
+        | .inl o => .inl (g.op.mapRefs f o)
+        | .inr d => .inr d⟩
+    ops := fun rows cfg => do
+      let xs ← g.ops rows cfg
+      let mut out : Array (svc.ticking c).Op := #[]
+      for x in xs do
+        if (← genNatUpTo 3) == 0 then out := out.push (.inr (← tick))
+        out := out.push (lift x)
+      return out.toList
+    mapCalls := fun f op => match op with
+      | .inl o => .inl (g.mapCalls f o)
+      | .inr d => .inr d
+    callRange := g.callRange }
+
+/-- The hunt of a service without a clock, with its choices if it has any. -/
+def huntTextNoClock (svc : Service) (g : svc.Gens) (cases : Nat) : Except String String :=
   if svc.stepWith.isSome then huntTextOf svc.chooser (withChoices g) cases (reportChosen svc)
   else huntTextOf svc g cases (report svc)
+
+/-- What `#hunt` prints: a service with choices is hunted with its choices, and
+one with a clock with the clock moving. -/
+def huntText (svc : Service) (g : svc.Gens) (cases : Nat) : Except String String :=
+  match svc.clock with
+  | some c => huntTextNoClock (svc.ticking c) (withTicks g c) cases
+  | none => huntTextNoClock svc g cases
 
 /-! ## Deriving the generators -/
 

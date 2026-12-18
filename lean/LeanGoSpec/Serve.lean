@@ -13,6 +13,8 @@ JSON Lines on stdin/stdout, one reply per request:
   `handleDecode`, for answers the spec does not fix.
 - `{"$reset":<Config>}` → `{"ok":{<table>:<rows>,...}}`: start a new run. The
   answer is how many rows of each table the config created.
+- `{"$advance":<seconds>}` → `{"ok":null}`: the clock of a spec with one
+  (`Service.clock`) moves that many seconds; a protocol error without one.
 - an `Op` → `{"ok":<Resp op>}` or `{"error":<Error>}`. An argument that breaks
   an entity's rule is answered with the spec's `invalidInput`.
 - anything malformed → `{"protocolError":"..."}`.
@@ -134,6 +136,12 @@ def handleLine (svc : Service) (hash : String) (st : Option svc.State) (line : S
           let (s', r) := handleObserve svc s j
           (some (s'.getD s), r)
         else if let .ok d := j.getObjVal? "$decode" then (st, handleDecode svc d)
+        -- `{"$advance": n}`: the clock moves n seconds.
+        else if let .ok d := j.getObjVal? "$advance" then
+          match svc.clock, (fromJson? d : Except String Nat) with
+          | some c, .ok n => (some (c.advance s n), Json.mkObj [("ok", Json.null)])
+          | none, _ => (st, protocolError "$advance: the spec has no clock")
+          | _, .error m => (st, protocolError s!"$advance: {m}")
         else
           let (s', r) := handleOp svc s j
           (some (s'.getD s), r)

@@ -1,5 +1,6 @@
 import Lean.Elab.Tactic
 import LeanGoSpec.Json
+import LeanGoSpec.Time
 
 /-!
 The marks a spec is written with.
@@ -123,6 +124,10 @@ structure Service where
   /-- An error leaves the state unchanged, as an API that rejects a request would. -/
   step : State → (op : Op) → Except Error (State × Resp op)
   invariants : List (Inv State) := []
+  /-- The time the state is at and how it moves with the clock, for a spec
+  whose answers depend on time. The tests and the hunt move the clock between
+  operations; without it the clock stands still. -/
+  clock : Option (Clock State) := none
   /-- The size of each table, named by its row type. Derived from `State`. -/
   tables : State → List (String × Nat) := by table_counts
   [configApi : Api Config]
