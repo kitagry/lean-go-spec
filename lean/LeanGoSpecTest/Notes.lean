@@ -2,11 +2,11 @@ import LeanGoSpec
 
 /-!
 A small notes service with a REST API of its own, for the tests of an existing
-HTTP API (`@[api_routes]`): `next` answers the oldest unread note, or nothing
-(a 204 on the wire) when every note is read. A note's title and tags may be
-left out of a request, and an absent title is left out of the answer. The text
-is stored trimmed and must not be blank; a tag has no comma, and a note has at
-most ten. A note has a version the server makes (an `Echo`): `get` shows it,
+HTTP API (`@[api_routes]`): `next` answers the oldest unread note without a
+muted tag (the config's), or nothing (a 204 on the wire) when there is none. A
+note's title and tags may be left out of a request, and an absent title is left
+out of the answer. The text is stored trimmed and must not be blank; a tag is
+one word of 2 to 20 letters (no comma, no space), and a note has at most ten. A note has a version the server makes (an `Echo`): `get` shows it,
 and `edit` takes it back, failing with `conflict` unless it is the current one;
 an edit makes a new version, unlike any the note had.
 -/
@@ -22,11 +22,13 @@ structure Text where
   max : (Str.trim val).length ≤ 200
   deriving Api
 
+/-- One word: no comma, no space. -/
 structure Tag where
   val : String
-  min : 1 ≤ val.length
+  min : 2 ≤ val.length
   max : val.length ≤ 20
   noComma : Str.NoneOf val ","
+  noSpace : Str.NoneOf val " \t　"
   deriving Api
 
 structure Tags where
@@ -44,8 +46,14 @@ structure Note where
   /-- Every version the note has had: a new one is none of them. -/
   used : List Echo := []
 
+/-- The config: notes with one of these tags never come up in `next`. -/
+structure Prefs where
+  muted : List Tag
+  deriving Api
+
 structure State where
   notes : Table Note
+  muted : List String := []
   /-- How many versions answers have shown, to name a new one in `candidates`. -/
   issued : Nat := 0
 
@@ -67,7 +75,7 @@ structure NoteView where
 inductive Op where
   | add (text : Text) (title : Optional String) (tags : Optional Tags)
   | get (id : Ref Note)
-  /-- The oldest unread note, now read; none when every note is read. -/
+  /-- The oldest unread note without a muted tag, now read; none when there is none. -/
   | next
   /-- Replace the text, if `version` is the note's current one. -/
   | edit (id : Ref Note) (text : Text) (version : Echo)
@@ -119,7 +127,7 @@ def step (s : State) : (op : Op) → Except Err (State × op.Resp)
     let v := nextVersion s id
     return (showVersion s id n v).getD (s, ⟨id, n.text, n.title, n.tags, n.read, v⟩)
   | .next =>
-    match (ids s).findSome? (fun id => (s.notes.find id).filter (!·.read) |>.map (id, ·)) with
+    match (ids s).findSome? (fun id => (s.notes.find id).filter (fun n => !n.read && !n.tags.any s.muted.contains) |>.map (id, ·)) with
     | some (id, n) => .ok ({ s with notes := s.notes.set id { n with read := true } }, some id)
     | none => .ok (s, none)
   | .edit id text version => do
@@ -142,9 +150,9 @@ def stepWith (s : State) : (op : Op) → op.Choice → Option (Except Err (State
 @[api_service]
 def service : Service where
   name := "notes"
-  Config := Unit
+  Config := Prefs
   State := State
-  init _ := { notes := .empty }
+  init c := { notes := .empty, muted := c.muted.map (·.val) }
   Op := Op
   Resp := Op.Resp
   Error := Err

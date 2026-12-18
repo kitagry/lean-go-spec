@@ -163,6 +163,83 @@ func errOptionalNull(typ string) error {
 	return fmt.Errorf("%s: null for a key that may only be left out", typ)
 }
 
+// Tag is Notes.Tag.
+//
+// One word: no comma, no space.
+// Only NewTag makes a valid value.
+type Tag struct {
+	val string
+}
+
+// NewTag checks the rules of Notes.Tag in order.
+func NewTag(val string) (Tag, error) {
+	if !(2 <= utf8.RuneCountInString(val)) {
+		return Tag{}, &ValidationError{Type: "Tag", Rule: "min: 2 ≤ val.length", Value: val}
+	}
+	if !(utf8.RuneCountInString(val) <= 20) {
+		return Tag{}, &ValidationError{Type: "Tag", Rule: "max: val.length ≤ 20", Value: val}
+	}
+	if !(!strings.ContainsAny(val, ",")) {
+		return Tag{}, &ValidationError{Type: "Tag", Rule: "noComma: Str.NoneOf val \",\"", Value: val}
+	}
+	if !(!strings.ContainsAny(val, " \u0009　")) {
+		return Tag{}, &ValidationError{Type: "Tag", Rule: "noSpace: Str.NoneOf val \" \\u0009　\"", Value: val}
+	}
+	return Tag{val: val}, nil
+}
+
+func (x Tag) Val() string { return x.val }
+
+func (x Tag) MarshalJSON() ([]byte, error) { return json.Marshal(x.val) }
+
+func (x *Tag) UnmarshalJSON(b []byte) error {
+	var raw string
+	if err := decodeNotNull(jsontext.Value(b), "Tag", &raw); err != nil {
+		return err
+	}
+	v, err := NewTag(raw)
+	if err != nil {
+		return err
+	}
+	*x = v
+	return nil
+}
+
+// Prefs is Notes.Prefs.
+//
+// The config: notes with one of these tags never come up in `next`.
+type Prefs struct {
+	Muted []Tag `json:"muted"`
+}
+
+func (x *Prefs) UnmarshalJSON(b []byte) error {
+	m, err := decodeObject(b, "Prefs", "muted")
+	if err != nil {
+		return err
+	}
+	var v Prefs
+	{
+		raw, err := decodeKey(m, "Prefs", "muted")
+		if err != nil {
+			return err
+		}
+		{
+			var elems2 []jsontext.Value
+			if err := decodeNotNull(raw, "Prefs.muted", &elems2); err != nil {
+				return err
+			}
+			v.Muted = make([]Tag, len(elems2))
+			for i2, elem2 := range elems2 {
+				if err := decodeNotNull(elem2, "Prefs.muted", &v.Muted[i2]); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	*x = v
+	return nil
+}
+
 // Text is Notes.Text.
 //
 // A note's text: not blank once trimmed.
@@ -192,43 +269,6 @@ func (x *Text) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	v, err := NewText(raw)
-	if err != nil {
-		return err
-	}
-	*x = v
-	return nil
-}
-
-// Tag is Notes.Tag.
-// Only NewTag makes a valid value.
-type Tag struct {
-	val string
-}
-
-// NewTag checks the rules of Notes.Tag in order.
-func NewTag(val string) (Tag, error) {
-	if !(1 <= utf8.RuneCountInString(val)) {
-		return Tag{}, &ValidationError{Type: "Tag", Rule: "min: 1 ≤ val.length", Value: val}
-	}
-	if !(utf8.RuneCountInString(val) <= 20) {
-		return Tag{}, &ValidationError{Type: "Tag", Rule: "max: val.length ≤ 20", Value: val}
-	}
-	if !(!strings.ContainsAny(val, ",")) {
-		return Tag{}, &ValidationError{Type: "Tag", Rule: "noComma: Str.NoneOf val \",\"", Value: val}
-	}
-	return Tag{val: val}, nil
-}
-
-func (x Tag) Val() string { return x.val }
-
-func (x Tag) MarshalJSON() ([]byte, error) { return json.Marshal(x.val) }
-
-func (x *Tag) UnmarshalJSON(b []byte) error {
-	var raw string
-	if err := decodeNotNull(jsontext.Value(b), "Tag", &raw); err != nil {
-		return err
-	}
-	v, err := NewTag(raw)
 	if err != nil {
 		return err
 	}

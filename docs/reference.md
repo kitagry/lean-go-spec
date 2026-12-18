@@ -263,7 +263,8 @@ A scenario is a config and a list of operations, with lengths growing like
 Plausible's. Values come from small domains: an entity's `Nat` from
 `0..min(bound + 1, 20)` (one past the bound, so its rule is tested), and now and
 then the bound itself when it is larger; a `String` from `"" "a" "あ" " " " a"
-"a,b"` (few, so two are often equal, with the spaces a trim drops and a comma);
+"a,b" "ab"` (few, so two are often equal, with the spaces a trim drops, a comma
+and a word of two letters);
 a list of 0 to 2 elements, and now and then as long as its length rule allows
 or one more; a `Ref` into a table the config filled
 with `n` rows mostly from those rows, otherwise from `0..3` and the rows the
@@ -277,11 +278,13 @@ operations and the network's: deliver, drop or duplicate a message in flight,
 a timeout, a restart.
 
 The Go tests draw alike: a string from `a`, `あ`, spaces (ASCII, a tab, U+3000)
-and a comma; one time in three a string drawn before in the same case, so two
-strings are often equal; mostly short, now and then up to its length bound and
-one past it (past 20 runes, a short string repeated). A list whose length a rule
-bounds (up to 20) is drawn at the bound and one past it now and then, with
-elements that keep their own rules.
+and a comma; half the time a string drawn before in the same case, so two
+strings are often equal, and mostly one of the config's (an operation's string
+is often compared with them: a tag the config excludes); mostly short, now and
+then up to its length bound and one past it (past 20 runes, a short string
+repeated). A list whose length a rule bounds (up to 20) is drawn at the bound
+and one past it now and then, with elements that keep their own rules (an
+element that cannot be drawn valid repeats a valid one of the list).
 
 ## The reference model
 

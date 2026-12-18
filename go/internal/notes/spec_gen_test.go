@@ -9,7 +9,26 @@ import (
 	"pgregory.net/rapid"
 )
 
-const specHash = "14059931107129137659"
+const specHash = "6283126753541137214"
+
+func drawPrefs(t *rapid.T, refs *lgs.Refs, label string) (Prefs, any, bool) {
+	var v Prefs
+	raw := map[string]any{}
+	ok := true
+	{
+		x, xr, xok := lgs.DrawList(t, label+".muted", func(t *rapid.T, label string) (Tag, any, bool) { return drawTag(t, refs, label) })
+		v.Muted = x
+		raw["muted"] = xr
+		ok = ok && xok
+	}
+	return v, raw, ok
+}
+
+func drawTag(t *rapid.T, refs *lgs.Refs, label string) (Tag, any, bool) {
+	val := refs.DrawString(t, label+".val", 20)
+	v, err := NewTag(val)
+	return v, val, err == nil
+}
 
 func drawText(t *rapid.T, refs *lgs.Refs, label string) (Text, any, bool) {
 	val := refs.DrawStringTrim(t, label+".val", 200)
@@ -21,12 +40,6 @@ func drawTags(t *rapid.T, refs *lgs.Refs, label string) (Tags, any, bool) {
 	val, valRaw, valOK := lgs.DrawListNear(t, label+".val", 10, func(t *rapid.T, label string) (Tag, any, bool) { return drawTag(t, refs, label) })
 	v, err := NewTags(val)
 	return v, valRaw, err == nil && valOK
-}
-
-func drawTag(t *rapid.T, refs *lgs.Refs, label string) (Tag, any, bool) {
-	val := refs.DrawString(t, label+".val", 20)
-	v, err := NewTag(val)
-	return v, val, err == nil
 }
 
 var refTables = map[reflect.Type]string{

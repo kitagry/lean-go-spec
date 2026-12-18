@@ -10,7 +10,7 @@ import (
 	"github.com/kitagry/lean-go-spec/go/lgs"
 )
 
-const specHash = "14059931107129137659"
+const specHash = "6283126753541137214"
 
 // Model is Notes.service served by its Lean reference model, as a notes.Handler.
 // An error that is not the spec's means the model process misbehaved.
@@ -26,7 +26,7 @@ func Start(t testing.TB) *Model {
 
 // Reset starts a new run. It returns how many rows of each table the config
 // created, by the Lean name of the row type.
-func (m *Model) Reset() (map[string]uint32, error) { return m.m.ResetTo(nil) }
+func (m *Model) Reset(config notes.Prefs) (map[string]uint32, error) { return m.m.ResetTo(config) }
 
 func (m *Model) Add(ctx context.Context, text notes.Text, title notes.Optional[string], tags notes.Optional[notes.Tags]) (notes.NoteID, error) {
 	var out notes.NoteID

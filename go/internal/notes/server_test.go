@@ -1,6 +1,7 @@
 package notes
 
 import (
+	"encoding/json/v2"
 	"flag"
 	"math/rand/v2"
 	"net/http"
@@ -14,8 +15,8 @@ import (
 // testKey is the key of the servers the tests start.
 const testKey = "test-key"
 
-func newTestServer(t *lgs.Case) lgs.Server {
-	srv := httptest.NewServer(newServer(testKey, t.Rand()))
+func newTestServer(t *lgs.Case, prefs Prefs) lgs.Server {
+	srv := httptest.NewServer(newServer(testKey, t.Rand(), prefs))
 	t.Cleanup(srv.Close)
 	return lgs.Server{URL: srv.URL, Header: http.Header{"Authorization": {"Bearer " + testKey}}}
 }
@@ -44,13 +45,19 @@ func TestServerBaseURL(t *testing.T) {
 // has its own source, seeded alike, so a case's versions do not hang on the
 // cases before it.
 func resettable(key string) http.Handler {
-	start := func() http.Handler { return newServer(key, rand.New(rand.NewPCG(1, 2))) }
+	start := func(prefs Prefs) http.Handler { return newServer(key, rand.New(rand.NewPCG(1, 2)), prefs) }
 	var mu sync.Mutex
-	cur := start()
+	cur := start(Prefs{})
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /reset", func(http.ResponseWriter, *http.Request) {
+	// The body is the config, in the spec's JSON form.
+	mux.HandleFunc("POST /reset", func(w http.ResponseWriter, r *http.Request) {
+		var prefs Prefs
+		if err := json.UnmarshalRead(r.Body, &prefs); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		mu.Lock()
-		cur = start()
+		cur = start(prefs)
 		mu.Unlock()
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

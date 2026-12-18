@@ -14,6 +14,10 @@ type Refs struct {
 	n map[string]uint32
 	// strs are the strings drawn so far in this case, drawn again now and then.
 	strs []string
+	// configStrs are those of the config (drawn before SeenCounts): an
+	// operation's string is compared with them (a tag the config excludes).
+	configStrs  []string
+	configDrawn bool
 	// echoes are the Echo values answers showed, for Echo arguments.
 	echoes []string
 	// tables maps the generated id types to their tables, for SeenIn.
@@ -34,7 +38,13 @@ func (r *Refs) Seen(table string, id uint32) {
 
 // SeenCounts records the rows that exist from the start: the model's answer
 // to a reset, for the rows a config creates.
+// The generated tests call it right after drawing the config, so the strings
+// drawn until then are the config's.
 func (r *Refs) SeenCounts(counts map[string]uint32) {
+	if !r.configDrawn {
+		r.configDrawn = true
+		r.configStrs = slices.Clone(r.strs)
+	}
 	for table, n := range counts {
 		if n > 0 {
 			r.Seen(table, n-1)

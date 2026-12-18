@@ -93,9 +93,10 @@ instance : HuntGen Nat := ⟨fun _ => genNatUpTo smallNat, fun _ n => n⟩
 instance : HuntGen Int := ⟨fun _ => return Int.ofNat (← genNatUpTo (2 * smallNat)) - smallNat, fun _ n => n⟩
 instance : HuntGen Bool := ⟨fun _ => return (← genNatUpTo 1) == 1, fun _ b => b⟩
 /-- Few strings, so two drawn strings are often equal; with the spaces a trim
-drops and a comma, so rules and steps on them are reached. -/
+drops, a comma, and a word of two letters, so rules and steps on them are
+reached (a tag that is one word of 2 or more). -/
 instance : HuntGen String :=
-  ⟨fun _ => genElement #["", "a", "あ", " ", " a", "a,b"] (by decide), fun _ s => s⟩
+  ⟨fun _ => genElement #["", "a", "あ", " ", " a", "a,b", "ab"] (by decide), fun _ s => s⟩
 instance : HuntGen Unit := ⟨fun _ => return (), fun _ u => u⟩
 /-- The values a spec's `candidates` make up for an `Echo` are its business; a
 spec that numbers them `v0`, `v1`, ... has its arguments drawn among them, up

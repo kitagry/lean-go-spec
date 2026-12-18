@@ -15,7 +15,7 @@ import (
 // fresh server for each case and returns its base URL and the headers its
 // requests need (credentials):
 //
-//	func newTestServer(t *lgs.Case) lgs.Server
+//	func newTestServer(t *lgs.Case, config Prefs) lgs.Server
 //
 // With -base-url (and -header), the tests drive the server there instead, and
 // reset it before each case through the routes' reset path.
@@ -24,8 +24,12 @@ func TestServer(t *testing.T) {
 	ctx := t.Context()
 	rapid.Check(t, func(t *rapid.T) {
 		refs := lgs.NewRefs(refTables)
-		refs.SeenCounts(m.Reset(t, nil))
-		h := newHTTPClient(lgs.ServerAt(t, "/reset", nil, func() lgs.Server { return newTestServer(lgs.NewCase(t)) }))
+		config, configRaw, ok := drawPrefs(t, refs, "config")
+		if !ok {
+			t.Skip("the config breaks its rules")
+		}
+		refs.SeenCounts(m.Reset(t, configRaw))
+		h := newHTTPClient(lgs.ServerAt(t, "/reset", configRaw, func() lgs.Server { return newTestServer(lgs.NewCase(t), config) }))
 		t.Repeat(map[string]func(*rapid.T){
 			"add": func(t *rapid.T) {
 				text, textRaw, textOK := drawText(t, refs, "text")
@@ -82,8 +86,12 @@ func TestServerRequests(t *testing.T) {
 	m := lgs.StartModel(t, lgs.ModelPath("NOTES_MODEL", "../../../lean/.lake/build/bin", "notes-model"), specHash)
 	rapid.Check(t, func(t *rapid.T) {
 		refs := lgs.NewRefs(refTables)
-		refs.SeenCounts(m.Reset(t, nil))
-		rc := lgs.NewRouteClient(lgs.ServerAt(t, "/reset", nil, func() lgs.Server { return newTestServer(lgs.NewCase(t)) }), &routeShape)
+		config, configRaw, ok := drawPrefs(t, refs, "config")
+		if !ok {
+			t.Skip("the config breaks its rules")
+		}
+		refs.SeenCounts(m.Reset(t, configRaw))
+		rc := lgs.NewRouteClient(lgs.ServerAt(t, "/reset", configRaw, func() lgs.Server { return newTestServer(lgs.NewCase(t), config) }), &routeShape)
 		t.Repeat(map[string]func(*rapid.T){
 			"add": func(t *rapid.T) {
 				_, textRaw, _ := drawText(t, refs, "text")

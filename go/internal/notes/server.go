@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +22,8 @@ type memory struct {
 	bug   string
 	// rnd makes the versions: the test seeds it from the case.
 	rnd *rand.Rand
+	// muted are the config's tags: their notes never come up in Next.
+	muted []string
 }
 
 func (m *memory) newVersion() Echo { return Echo("v-" + strconv.FormatUint(m.rnd.Uint64(), 36)) }
@@ -74,7 +77,10 @@ func (m *memory) Next(context.Context) (*NoteID, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for i := range m.notes {
-		if !m.notes[i].Read {
+		// Bug "mutedIgnored": the muted tags are not looked at.
+		if !m.notes[i].Read && (m.bug == "mutedIgnored" || !slices.ContainsFunc(m.notes[i].Tags, func(tag string) bool {
+			return slices.Contains(m.muted, tag)
+		})) {
 			m.notes[i].Read = true
 			id := m.notes[i].ID
 			return &id, nil
@@ -87,12 +93,16 @@ func (m *memory) Next(context.Context) (*NoteID, error) {
 // answered with 201, and no unread note with 204. A title and tags may be left
 // out or null; an answer leaves out a title that is not there, and links the
 // note ("self"). It checks its input by hand, as a server does: the text is
-// trimmed and not blank, a tag has 1 to 20 runes and no comma, at most ten
-// tags. Every request needs "Authorization: Bearer <key>", else 401.
+// trimmed and not blank, a tag has 2 to 20 runes, no comma and no space, at
+// most ten tags. Every request needs "Authorization: Bearer <key>", else 401.
 // NOTES_BUG plants a bug in it.
-func newServer(key string, rnd *rand.Rand) http.Handler {
+func newServer(key string, rnd *rand.Rand, prefs Prefs) http.Handler {
 	bug := os.Getenv("NOTES_BUG")
-	h := &memory{bug: bug, rnd: rnd}
+	var muted []string
+	for _, tag := range prefs.Muted {
+		muted = append(muted, tag.Val())
+	}
+	h := &memory{bug: bug, rnd: rnd, muted: muted}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /notes", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -232,8 +242,11 @@ func checkInput(bug, text string, title *string, tags *[]string, h *memory) stri
 			return "too many tags"
 		}
 		for _, tag := range *tags {
-			if n := utf8.RuneCountInString(tag); n < 1 || n > 20 {
-				return "a tag has 1 to 20 characters"
+			if n := utf8.RuneCountInString(tag); n < 2 || n > 20 {
+				return "a tag has 2 to 20 characters"
+			}
+			if strings.ContainsAny(tag, " \t\u3000") {
+				return "a tag is one word"
 			}
 			if bug != "commaTag" && strings.Contains(tag, ",") {
 				return "a tag has no comma"

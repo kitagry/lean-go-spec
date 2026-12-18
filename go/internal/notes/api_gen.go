@@ -12,7 +12,7 @@ import (
 type Handler interface {
 	Add(ctx context.Context, text Text, title Optional[string], tags Optional[Tags]) (NoteID, error)
 	Get(ctx context.Context, id NoteID) (NoteView, error)
-	// The oldest unread note, now read; none when every note is read.
+	// The oldest unread note without a muted tag, now read; none when there is none.
 	Next(ctx context.Context) (*NoteID, error)
 	// Replace the text, if `version` is the note's current one.
 	Edit(ctx context.Context, id NoteID, text Text, version Echo) error

@@ -12,13 +12,13 @@ import (
 // separator. Input checks on whitespace and separators are drawn this way.
 var stringRunes = []rune{'a', 'あ', ' ', ',', '\t', '\u3000'}
 
-// DrawString draws a string. One time in three it is a string drawn before in
-// the same case, so two strings are often equal (a tag and an excluded tag, a
-// title and another note's). Else it is short (0 to 3 runes), up to
-// min(bound+1, 20) one time in four, and of length bound or bound+1 one time
-// in ten, so a rule on its length is tested on both sides. bound < 0 means no
-// bound. A string past 20 runes repeats a short drawn one, so a long bound
-// (2000) costs a few draws, not one per rune.
+// DrawString draws a string. Half the time it is a string drawn before in
+// the same case (mostly the config's, once it is drawn), so two strings are
+// often equal (a tag and an excluded tag, a title and another note's). Else it
+// is short (0 to 3 runes), up to min(bound+1, 20) one time in four, and of
+// length bound or bound+1 one time in ten, so a rule on its length is tested
+// on both sides. bound < 0 means no bound. A string past 20 runes repeats a
+// short drawn one, so a long bound (2000) costs a few draws, not one per rune.
 func (r *Refs) DrawString(t *rapid.T, label string, bound int) string {
 	return r.drawString(t, label, bound, false)
 }
@@ -35,7 +35,12 @@ func (r *Refs) DrawStringTrim(t *rapid.T, label string, bound int) string {
 func (r *Refs) drawString(t *rapid.T, label string, bound int, trim bool) string {
 	// The last value of a draw picks the earlier string: rapid shrinks toward
 	// the first, a fresh string, which keeps counterexamples readable.
-	if len(r.strs) > 0 && rapid.IntRange(0, 2).Draw(t, label+".reuse") == 2 {
+	if len(r.strs) > 0 && rapid.IntRange(0, 1).Draw(t, label+".reuse") == 1 {
+		// Three times in four one of the config's, which the operations are
+		// compared with: a tag equal to an excluded one is otherwise left to luck.
+		if len(r.configStrs) > 0 && rapid.IntRange(0, 3).Draw(t, label+".fromConfig") != 0 {
+			return rapid.SampledFrom(r.configStrs).Draw(t, label)
+		}
 		return rapid.SampledFrom(r.strs).Draw(t, label)
 	}
 	n := drawLen(t, label, 3, bound)
@@ -102,9 +107,12 @@ func DrawListNear[T any](t *rapid.T, label string, bound int, draw func(*rapid.T
 		bound = -1
 	}
 	n := drawLen(t, label, maxList, bound)
+	atBound := bound >= 0 && n >= bound
 	xs := make([]T, 0, n)
 	raw := make([]any, 0, n)
-	ok := true
+	// valid is an element that keeps its rules; bad are those that do not.
+	valid := -1
+	var bad []int
 	for i := range n {
 		elem := label + "[" + strconv.Itoa(i) + "]"
 		x, xr, xok := draw(t, elem)
@@ -112,12 +120,25 @@ func DrawListNear[T any](t *rapid.T, label string, bound int, draw func(*rapid.T
 		// its own rules would decide the answer first (ten valid tags are rare
 		// otherwise), so it is drawn again a few times. Without a bound, an
 		// invalid element is kept, so the entity's answer to it is tested.
-		for try := 0; !xok && bound >= 0 && n >= bound && try < 5; try++ {
+		for try := 0; !xok && atBound && try < 5; try++ {
 			x, xr, xok = draw(t, elem+".again")
 		}
 		xs = append(xs, x)
 		raw = append(raw, xr)
-		ok = ok && xok
+		if !xok {
+			bad = append(bad, i)
+		} else if valid < 0 {
+			valid = i
+		}
 	}
+	// At the bound, an element still invalid (one with strict rules, a tag of
+	// one word) repeats a valid one of the list, drawn before it or after.
+	if atBound && valid >= 0 {
+		for _, i := range bad {
+			xs[i], raw[i] = xs[valid], raw[valid]
+		}
+		bad = nil
+	}
+	ok := len(bad) == 0
 	return xs, raw, ok
 }

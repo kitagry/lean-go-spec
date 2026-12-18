@@ -43,6 +43,54 @@ func TestDrawListNearRedrawsAtBound(t *testing.T) {
 	})
 }
 
+// At the bound, an element that cannot be drawn valid repeats a valid one of
+// the list, also one drawn after it.
+func TestDrawListNearRepeatsValidAtBound(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		xs, _, ok := DrawListNear(t, "xs", 2, func(t *rapid.T, label string) (string, any, bool) {
+			// Only the second element is ever valid.
+			return label, label, label == "xs[1]"
+		})
+		if len(xs) < 2 {
+			return
+		}
+		if !ok {
+			t.Fatalf("elements %v at the bound are not all valid", xs)
+		}
+		for _, x := range xs {
+			if x != "xs[1]" {
+				t.Fatalf("elements %v: an invalid one is kept", xs)
+			}
+		}
+	})
+}
+
+// Once the config is drawn (SeenCounts), its strings come back more often than
+// the others drawn before: an operation's string is compared with them.
+func TestDrawStringReusesConfig(t *testing.T) {
+	fromConfig, fromOps := 0, 0
+	rapid.Check(t, func(t *rapid.T) {
+		var r Refs
+		c := r.DrawString(t, "config", -1)
+		r.SeenCounts(nil)
+		o := r.DrawString(t, "op", -1)
+		if o == c {
+			return
+		}
+		for range 10 {
+			switch r.DrawString(t, "later", -1) {
+			case c:
+				fromConfig++
+			case o:
+				fromOps++
+			}
+		}
+	})
+	if fromConfig <= fromOps {
+		t.Fatalf("the config's string came back %d times, another %d times", fromConfig, fromOps)
+	}
+}
+
 // Strings drawn earlier in a case come back, so two strings are often equal.
 func TestDrawStringReuses(t *testing.T) {
 	same := false
