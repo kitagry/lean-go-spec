@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"os"
@@ -504,6 +505,14 @@ func (c *Case) TempDir() string {
 	}
 	c.Cleanup(func() { _ = os.RemoveAll(dir) })
 	return dir
+}
+
+// Rand is a random source seeded from the case: a server that picks at random
+// (an item, a token) takes it in newTestServer, so that a failing case shrinks
+// and runs again the same way.
+func (c *Case) Rand() *rand.Rand {
+	seed := rapid.Uint64().Draw(c.T, "rand.seed")
+	return rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
 }
 
 func addHeader(req *http.Request, h http.Header) {

@@ -15,6 +15,14 @@ derive_hunt_gens Notes.service
 def neverEdited (s : Notes.State) : Bool :=
   s.notes.rows.all fun n => n.version.isSome || n.used.isEmpty
 
+/-- Breaks once an edit succeeds with the fourth version shown (`v3`). -/
+def neverEditedAtV3 (s : Notes.State) : Bool :=
+  s.notes.rows.all fun n => !(n.version.isNone && n.used.head? == some ⟨"v3"⟩)
+
+-- The hunt sends back versions past the third too.
+#guard (huntSeed Notes.service.chooser (withChoices (hunt_gens% Notes.service))
+  [inv "neverEditedAtV3" neverEditedAtV3] 1000 1).isSome
+
 -- The hunt sends back the versions `candidates` named (v0, v1, ...), so an edit succeeds.
 #guard (huntSeed Notes.service.chooser (withChoices (hunt_gens% Notes.service))
   [inv "neverEdited" neverEdited] 1000 1).isSome

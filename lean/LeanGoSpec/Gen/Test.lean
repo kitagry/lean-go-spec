@@ -82,7 +82,8 @@ def renderDraw (info : ServiceInfo) : GoDecl → Except String String
         | none => "-1"
       match f.ty with
       | .prim "string" =>
-        out := out ++ s!"\t{x} := refs.DrawString(t, {label}, {lenBound})\n"
+        let draw := if trimBound f.lean rules then "DrawStringTrim" else "DrawString"
+        out := out ++ s!"\t{x} := refs.{draw}(t, {label}, {lenBound})\n"
         raws := raws.push x
       | .slice e =>
         out := out ++ s!"\t{x}, {x}Raw, {x}OK := lgs.DrawListNear(t, {label}, {lenBound}, func(t *rapid.T, label string) ({e.render}, any, bool) \{ return {← drawExpr info e "label"} })\n"

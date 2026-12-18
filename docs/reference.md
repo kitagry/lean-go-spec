@@ -79,9 +79,9 @@ The hunt shows a counterexample's choices as `[choice ...]`; an operation
 without a choice shows `[choice null]` (its `()`).
 
 A server that picks at random (an item, a token) makes a Go failure hard to
-shrink and to replay: the next run picks otherwise. Seed its randomness in
-`newTestServer` (or `newTestHandler`) from the case, so a failing case can be
-run again.
+shrink and to replay: the next run picks otherwise. Give it `t.Rand()` in
+`newTestServer` (a `*rand.Rand` seeded from the case), so a failing case
+shrinks and runs again the same way.
 
 ```lean
 abbrev Op.Choice : Op → Type
@@ -418,8 +418,8 @@ wire) that the spec learns from an answer:
 - an argument of type `Echo` is compared with what the state keeps;
 - `candidates` names the value a row gets next. Name it `v0`, `v1`, ...
   (`⟨s!"v{n}"⟩`, `n` counting the values answers have shown): the hunt draws
-  `Echo` arguments from `v0`, `v1`, `v2` and `""` only, so a value named
-  otherwise, or past `v2`, is never sent back, and the hunt silently misses
+  `Echo` arguments from `v0` to `v5` and `""` only, so a value named
+  otherwise, or past `v5`, is never sent back, and the hunt silently misses
   what follows.
 
 ```lean
@@ -443,6 +443,35 @@ structure State where
                                | some t => t | none => ⟨s!"v{s.issued}"⟩] | ...
   reveal | .take _, lease => some lease.token | _, _ => none
 ```
+
+**A value shared by rows.** Keep a value by what decides it. The pattern above
+keeps one per row and allows a new row any value it has not had, which is right
+when the server makes a fresh value per row (a random token). When the value
+follows from something else (a token made of a review count and the last
+review's time, the same for every row never reviewed), two rows show the same
+value, and the second answer would be rejected. Key it by what decides it
+instead:
+
+```lean
+structure State where
+  ...
+  tokens : List (Nat × Echo) := []  -- the token of each review count, once shown
+
+-- take shows token c for a card with `reps` reviews: the one kept for `reps`,
+-- or, when none is kept yet, any, which is then kept.
+  | .take id, c => ...
+      match s.tokens.lookup card.reps with
+      | some t => if c = t then some (.ok (s, ⟨id, c⟩)) else none
+      | none => some (.ok ({ s with tokens := (card.reps, c) :: s.tokens,
+                                    issued := s.issued + 1 }, ⟨id, c⟩))
+
+  candidates s | .take id => ...
+      [match s.tokens.lookup card.reps with | some t => t | none => ⟨s!"v{s.issued}"⟩]
+```
+
+An argument that matches no kept value is then stale: say so only if the tests
+cannot make up a value the server would take (the Go tests' made-up values are
+drawn from letters, spaces and commas).
 
 The Go tests draw an `Echo` argument, seven times in eight, from the values
 answers showed in the same case, else a string none showed (a stale or made-up
@@ -503,7 +532,8 @@ func newTestServer(t *lgs.Case, config Capacity) lgs.Server {
 ```
 
 For a service without a config, `func newTestServer(t *lgs.Case) lgs.Server`.
-`lgs.Case` is the case's `rapid.T`, with `TempDir` (removed when the case ends).
+`lgs.Case` is the case's `rapid.T`, with `TempDir` (removed when the case ends)
+and `Rand` (a `*rand.Rand` seeded from the case).
 
 With routes, the tests drive the server only: there is no `TestSpec`,
 `TestHTTP` or `newTestHandler`. `alsoHandler := true` keeps them, for a package

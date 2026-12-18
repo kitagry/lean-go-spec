@@ -184,8 +184,20 @@ the field itself, for the bounds below: a field is a number, a string or a
 list, so the two never mix. -/
 def byLength (rules : Array GoRule) : Array GoRule :=
   rules.map fun r => match r.expr with
-    | .cmp op (.strLen (.var v)) b | .cmp op (.listLen (.var v)) b => { r with expr := .cmp op (.var v) b }
+    | .cmp op (.strLen (.var v)) b | .cmp op (.listLen (.var v)) b
+    | .cmp op (.strLen (.trim (.var v))) b => { r with expr := .cmp op (.var v) b }
     | _ => r
+
+/-- Whether a rule bounds field `f`'s length once trimmed (`(Str.trim f).length ≤ n`):
+then a string drawn at the bound must not end in spaces. -/
+def trimBound (f : Name) (rules : Array GoRule) : Bool :=
+  let upper (trimmed : Bool) := rules.any fun r => match r.expr with
+    | .cmp "≤" (.strLen (.trim (.var v))) _ | .cmp "<" (.strLen (.trim (.var v))) _ => trimmed && v == f
+    | .cmp "≤" (.strLen (.var v)) _ | .cmp "<" (.strLen (.var v)) _ => !trimmed && v == f
+    | _ => false
+  -- Only when the upper bound is on the trimmed length: a bound on the length
+  -- as it is must be drawn with spaces at the ends too.
+  upper true && !upper false
 
 /-- An upper bound of field `f` that the rules state directly (`f ≤ n`, `f < n`). -/
 def upperBound (f : Name) (rules : Array GoRule) : Option Nat :=

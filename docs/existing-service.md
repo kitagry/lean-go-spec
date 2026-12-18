@@ -93,8 +93,8 @@ func newTestServer(t *lgs.Case, config Config) lgs.Server {
 
 `t.TempDir()` is removed when the case ends; rapid runs many cases in one test,
 so each needs its own database. A server that picks at random (the next item,
-a token) should take its randomness from the test here, seeded, so that a
-failing case shrinks and runs again the same way.
+a token) should take its randomness from `t.Rand()` (a `*rand.Rand` seeded
+from the case), so that a failing case shrinks and runs again the same way.
 
 Two things a spec cannot hold yet:
 

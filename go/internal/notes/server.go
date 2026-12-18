@@ -19,9 +19,11 @@ type memory struct {
 	mu    sync.Mutex
 	notes []NoteView
 	bug   string
+	// rnd makes the versions: the test seeds it from the case.
+	rnd *rand.Rand
 }
 
-func newVersion() Echo { return Echo("v-" + strconv.FormatUint(rand.Uint64(), 36)) }
+func (m *memory) newVersion() Echo { return Echo("v-" + strconv.FormatUint(m.rnd.Uint64(), 36)) }
 
 func (m *memory) Add(_ context.Context, text Text, title Optional[string], tags Optional[Tags]) (NoteID, error) {
 	return m.add(strings.TrimSpace(text.Val()), title, tags), nil
@@ -36,7 +38,7 @@ func (m *memory) add(text string, title Optional[string], tags Optional[Tags]) N
 	for _, tag := range tags.Val.Val() {
 		names = append(names, tag.Val())
 	}
-	m.notes = append(m.notes, NoteView{ID: id, Text: text, Title: title, Tags: names, Version: newVersion()})
+	m.notes = append(m.notes, NoteView{ID: id, Text: text, Title: title, Tags: names, Version: m.newVersion()})
 	return id
 }
 
@@ -54,7 +56,7 @@ func (m *memory) Edit(_ context.Context, id NoteID, text Text, version Echo) err
 	n.Text = strings.TrimSpace(text.Val())
 	// Bug "sameVersion": an edit keeps the version.
 	if m.bug != "sameVersion" {
-		n.Version = newVersion()
+		n.Version = m.newVersion()
 	}
 	return nil
 }
@@ -88,9 +90,9 @@ func (m *memory) Next(context.Context) (*NoteID, error) {
 // trimmed and not blank, a tag has 1 to 20 runes and no comma, at most ten
 // tags. Every request needs "Authorization: Bearer <key>", else 401.
 // NOTES_BUG plants a bug in it.
-func newServer(key string) http.Handler {
+func newServer(key string, rnd *rand.Rand) http.Handler {
 	bug := os.Getenv("NOTES_BUG")
-	h := &memory{bug: bug}
+	h := &memory{bug: bug, rnd: rnd}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /notes", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -214,7 +216,11 @@ func checkInput(bug, text string, title *string, tags *[]string, h *memory) stri
 	if strings.TrimSpace(text) == "" {
 		return "text is blank"
 	}
-	if utf8.RuneCountInString(text) > 200 {
+	maxText := 200
+	if bug == "textLimit199" {
+		maxText = 199
+	}
+	if utf8.RuneCountInString(strings.TrimSpace(text)) > maxText {
 		return "text is too long"
 	}
 	maxTags := 10

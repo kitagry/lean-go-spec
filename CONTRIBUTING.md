@@ -48,6 +48,23 @@ It checks:
 4. the tool's name appears only where the Renaming list of
    [docs/reference.md](docs/reference.md#renaming) says.
 
+## Releasing
+
+A release is two tags on the same commit of `main`: `vX.Y.Z` for the lake
+package (`rev = "vX.Y.Z"`) and `go/vX.Y.Z` for the Go module, which lives in
+`go/` (Go looks up a module in a subdirectory by a tag with its path).
+
+```sh
+git tag -a vX.Y.Z -m "vX.Y.Z" <commit>
+git tag -a go/vX.Y.Z -m "go/vX.Y.Z" <commit>
+git push origin vX.Y.Z go/vX.Y.Z
+# check from a module outside the repository
+go get github.com/kitagry/lean-go-spec/go@vX.Y.Z
+```
+
+A release that breaks a generated test's contract (`newTestHandler`,
+`newTestServer`, a flag) raises the minor version while it is below 1.
+
 ## Changes to the codegen
 
 Every edit under `lean/LeanGoSpec` changes the spec hash of the codegen's own

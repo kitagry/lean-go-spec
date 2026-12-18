@@ -176,8 +176,8 @@ func NewText(val string) (Text, error) {
 	if !(1 <= utf8.RuneCountInString(strings.TrimSpace(val))) {
 		return Text{}, &ValidationError{Type: "Text", Rule: "notBlank: 1 ≤ (Str.trim val).length", Value: val}
 	}
-	if !(utf8.RuneCountInString(val) <= 200) {
-		return Text{}, &ValidationError{Type: "Text", Rule: "max: val.length ≤ 200", Value: val}
+	if !(utf8.RuneCountInString(strings.TrimSpace(val)) <= 200) {
+		return Text{}, &ValidationError{Type: "Text", Rule: "max: (Str.trim val).length ≤ 200", Value: val}
 	}
 	return Text{val: val}, nil
 }

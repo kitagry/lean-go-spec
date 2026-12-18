@@ -98,8 +98,10 @@ instance : HuntGen String :=
   ⟨fun _ => genElement #["", "a", "あ", " ", " a", "a,b"] (by decide), fun _ s => s⟩
 instance : HuntGen Unit := ⟨fun _ => return (), fun _ u => u⟩
 /-- The values a spec's `candidates` make up for an `Echo` are its business; a
-spec that numbers them `v0`, `v1`, ... has its arguments drawn among them. -/
-instance : HuntGen Echo := ⟨fun _ => genElement #[⟨"v0"⟩, ⟨"v1"⟩, ⟨"v2"⟩, ⟨""⟩] (by decide), fun _ e => e⟩
+spec that numbers them `v0`, `v1`, ... has its arguments drawn among them, up
+to `v5`. -/
+instance : HuntGen Echo :=
+  ⟨fun _ => genElement #[⟨"v0"⟩, ⟨"v1"⟩, ⟨"v2"⟩, ⟨"v3"⟩, ⟨"v4"⟩, ⟨"v5"⟩, ⟨""⟩] (by decide), fun _ e => e⟩
 
 instance [HuntGen α] : HuntGen (List α) where
   genWith rows := do (List.range (← genNatUpTo 2)).mapM fun _ => HuntGen.genWith rows

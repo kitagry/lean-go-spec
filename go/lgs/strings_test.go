@@ -2,6 +2,7 @@ package lgs
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"unicode/utf8"
 
@@ -77,6 +78,36 @@ func TestDrawStringLongBound(t *testing.T) {
 	for _, n := range lens {
 		if n > 20 && n < 2000 {
 			t.Errorf("drew %d runes: past 20, only the bound and one more", n)
+		}
+	}
+}
+
+// A trimmed length bound is drawn at and past it, with no spaces at the ends,
+// and one past it with a space at the end, which trims to the bound.
+func TestDrawStringTrimAtBound(t *testing.T) {
+	var lens []int
+	padded := false
+	rapid.Check(t, func(t *rapid.T) {
+		for range 50 {
+			s := NewRefs(nil).DrawStringTrim(t, "s", 30)
+			n := utf8.RuneCountInString(s)
+			if n < 30 {
+				continue
+			}
+			trimmed := utf8.RuneCountInString(strings.TrimSpace(s))
+			lens = append(lens, trimmed)
+			padded = padded || (n == 31 && trimmed == 30)
+		}
+	})
+	if !slices.Contains(lens, 30) || !slices.Contains(lens, 31) {
+		t.Errorf("never drew a trimmed length of 30 and 31: %v", lens)
+	}
+	if !padded {
+		t.Error("never drew 31 runes that trim to 30")
+	}
+	for _, n := range lens {
+		if n < 30 {
+			t.Errorf("a string at the bound trims to %d runes", n)
 		}
 	}
 }

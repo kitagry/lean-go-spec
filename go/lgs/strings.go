@@ -2,6 +2,7 @@ package lgs
 
 import (
 	"strconv"
+	"unicode"
 
 	"pgregory.net/rapid"
 )
@@ -19,6 +20,19 @@ var stringRunes = []rune{'a', 'あ', ' ', ',', '\t', '\u3000'}
 // bound. A string past 20 runes repeats a short drawn one, so a long bound
 // (2000) costs a few draws, not one per rune.
 func (r *Refs) DrawString(t *rapid.T, label string, bound int) string {
+	return r.drawString(t, label, bound, false)
+}
+
+// DrawStringTrim is DrawString for a string whose length a rule bounds once
+// trimmed (`(Str.trim val).length ≤ bound`): a string drawn at the bound or
+// past it has no spaces at its ends, so its trimmed length is its length,
+// except that one past the bound it sometimes ends in a space (trimmed, it is
+// at the bound), so the untrimmed length is tested against the rule too.
+func (r *Refs) DrawStringTrim(t *rapid.T, label string, bound int) string {
+	return r.drawString(t, label, bound, true)
+}
+
+func (r *Refs) drawString(t *rapid.T, label string, bound int, trim bool) string {
 	// The last value of a draw picks the earlier string: rapid shrinks toward
 	// the first, a fresh string, which keeps counterexamples readable.
 	if len(r.strs) > 0 && rapid.IntRange(0, 2).Draw(t, label+".reuse") == 2 {
@@ -33,6 +47,24 @@ func (r *Refs) DrawString(t *rapid.T, label string, bound int) string {
 		rs := make([]rune, n)
 		for i := range rs {
 			rs[i] = unit[i%len(unit)]
+		}
+		s = string(rs)
+	}
+	if trim && bound >= 0 && n >= bound && n > 0 {
+		rs := []rune(s)
+		for _, i := range []int{0, len(rs) - 1} {
+			if unicode.IsSpace(rs[i]) {
+				rs[i] = 'a'
+			}
+		}
+		// Past the bound, a space at the end sometimes stays: the trimmed
+		// length is then the bound, so a server that bounds the untrimmed
+		// length rejects a string the rule takes.
+		if n == bound+1 && n >= 2 && rapid.Bool().Draw(t, label+".pad") {
+			rs[n-1] = ' '
+			if unicode.IsSpace(rs[n-2]) {
+				rs[n-2] = 'a'
+			}
 		}
 		s = string(rs)
 	}

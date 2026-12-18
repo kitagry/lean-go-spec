@@ -2,6 +2,7 @@ package notes
 
 import (
 	"flag"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -14,7 +15,7 @@ import (
 const testKey = "test-key"
 
 func newTestServer(t *lgs.Case) lgs.Server {
-	srv := httptest.NewServer(newServer(testKey))
+	srv := httptest.NewServer(newServer(testKey, t.Rand()))
 	t.Cleanup(srv.Close)
 	return lgs.Server{URL: srv.URL, Header: http.Header{"Authorization": {"Bearer " + testKey}}}
 }
@@ -39,14 +40,17 @@ func TestServerBaseURL(t *testing.T) {
 	TestServer(t)
 }
 
-// resettable is newServer with POST /reset, which starts it over.
+// resettable is newServer with POST /reset, which starts it over. Each start
+// has its own source, seeded alike, so a case's versions do not hang on the
+// cases before it.
 func resettable(key string) http.Handler {
+	start := func() http.Handler { return newServer(key, rand.New(rand.NewPCG(1, 2))) }
 	var mu sync.Mutex
-	cur := newServer(key)
+	cur := start()
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /reset", func(http.ResponseWriter, *http.Request) {
 		mu.Lock()
-		cur = newServer(key)
+		cur = start()
 		mu.Unlock()
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

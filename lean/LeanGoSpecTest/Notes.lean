@@ -19,7 +19,7 @@ open LeanGoSpec
 structure Text where
   val : String
   notBlank : 1 ≤ (Str.trim val).length
-  max : val.length ≤ 200
+  max : (Str.trim val).length ≤ 200
   deriving Api
 
 structure Tag where
