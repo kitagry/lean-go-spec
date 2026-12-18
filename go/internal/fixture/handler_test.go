@@ -1,11 +1,15 @@
 package fixture
 
-import "context"
+import (
+	"context"
+
+	"github.com/kitagry/lean-go-spec/go/lgs"
+)
 
 // memory is the fixture's implementation: it keeps the items it was given.
 type memory struct{ items []Item }
 
-func newTestHandler() Handler { return &memory{} }
+func newTestHandler(*lgs.Case) Handler { return &memory{} }
 
 func (m *memory) Put(_ context.Context, name Name, window Window) (ItemID, error) {
 	m.items = append(m.items, Item{Name: name, Window: window, Tags: []string{}})

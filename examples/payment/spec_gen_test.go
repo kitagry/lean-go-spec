@@ -13,7 +13,7 @@ import (
 // operations and compares every answer. The package must define, in a
 // non-generated _test.go file:
 //
-//	func newTestHandler() Handler
+//	func newTestHandler(t *lgs.Case) Handler
 
 const specHash = "4184800523004099171"
 
@@ -21,10 +21,11 @@ func TestSpec(t *testing.T) {
 	m := lgs.StartModel(t, lgs.ModelPath("PAYMENT_MODEL", "../.lake/build/bin", "payment-model"), specHash)
 	ctx := t.Context()
 	rapid.Check(t, func(t *rapid.T) {
+		tc := lgs.NewCase(t)
 		refs := lgs.NewRefs(nil)
 		refs.SeenCounts(m.Reset(t, nil))
-		h := newTestHandler()
-		t.Repeat(map[string]func(*rapid.T){
+		h := newTestHandler(tc)
+		actions := map[string]func(*rapid.T){
 			"charge": func(t *rapid.T) {
 				key, keyRaw, keyOK := drawKey(t, refs, "key")
 				amount, amountRaw, amountOK := drawAmount(t, refs, "amount")
@@ -51,7 +52,8 @@ func TestSpec(t *testing.T) {
 				got, err := h.Ledger(ctx)
 				lgs.Check[APIError](t, m, op, got, err)
 			},
-		})
+		}
+		t.Repeat(actions)
 	})
 }
 

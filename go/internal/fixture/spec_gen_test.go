@@ -14,18 +14,19 @@ import (
 // operations and compares every answer. The package must define, in a
 // non-generated _test.go file:
 //
-//	func newTestHandler() Handler
+//	func newTestHandler(t *lgs.Case) Handler
 
-const specHash = "11048237254903064934"
+const specHash = "4521342893907163948"
 
 func TestSpec(t *testing.T) {
 	m := lgs.StartModel(t, lgs.ModelPath("FIXTURE_MODEL", "../../../lean/.lake/build/bin", "fixture-model"), specHash)
 	ctx := t.Context()
 	rapid.Check(t, func(t *rapid.T) {
+		tc := lgs.NewCase(t)
 		refs := lgs.NewRefs(refTables)
 		refs.SeenCounts(m.Reset(t, nil))
-		h := newTestHandler()
-		t.Repeat(map[string]func(*rapid.T){
+		h := newTestHandler(tc)
+		actions := map[string]func(*rapid.T){
 			"put": func(t *rapid.T) {
 				name, nameRaw, nameOK := drawName(t, refs, "name")
 				window, windowRaw, windowOK := drawWindow(t, refs, "window")
@@ -75,7 +76,8 @@ func TestSpec(t *testing.T) {
 					refs.SeenIn(got)
 				}
 			},
-		})
+		}
+		t.Repeat(actions)
 	})
 }
 

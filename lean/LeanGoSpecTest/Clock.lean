@@ -93,7 +93,7 @@ def midnightGens : midnight.Gens := gens
     "\"take\"",
     "{\"$advance\":86400}",
     "\"take\""]).drop 1 ==
-  ["{\"ok\":null}", "{\"error\":\"limitReached\"}", "{\"ok\":null}", "{\"ok\":null}"]
+  ["{\"ok\":null}", "{\"error\":\"limitReached\"}", "{\"ok\":{\"broken\":[]}}", "{\"ok\":null}"]
 #guard (ServeTest.replies Pick.service ["{\"$reset\":null}", "{\"$advance\":60}"]).getLast!.startsWith
   "{\"protocolError\""
 

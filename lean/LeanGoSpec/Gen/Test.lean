@@ -55,7 +55,7 @@ partial def drawExpr (info : ServiceInfo) (ty : GoTy) (label : String) : Except 
     match findDecl info n with
     | some (.id target _) => .ok s!"lgs.DrawRef[{n}](t, refs, {goString target.toString}, {label})"
     | some (.echo _) => .ok s!"lgs.DrawEcho[{n}](t, refs, {label})"
-    | _ => .ok s!"{drawFn n}(t, refs, {label})"
+    | _ => if n == "time.Time" then .ok s!"lgs.DrawTime(t, refs, {label})" else .ok s!"{drawFn n}(t, refs, {label})"
   | .slice e => do
     .ok s!"lgs.DrawList(t, {label}, func(t *rapid.T, label string) ({e.render}, any, bool) \{ return {← drawExpr info e "label"} })"
   | .ptr e => do
@@ -182,12 +182,40 @@ def renderArgs (info : ServiceInfo) (op : GoOp) (withRaw := true) :
     kvs := kvs.push s!"{goString a.lean.toString}, {v}Raw"
   return (out, oks, kvs)
 
+/-- After the reset: a spec with a clock sets the case's clock to the model's time. -/
+def syncClock (info : ServiceInfo) : String :=
+  if info.clockSteps.isSome then "\t\tm.SyncClock(t, tc)\n\t\trefs.UseClock(tc.Clock())\n" else ""
+
+/-- With `-base-url`, a spec with a clock puts the server's clock at the case's
+time through the routes' advance path. -/
+def syncServerClock (info : ServiceInfo) (advancePath : String) : String :=
+  if info.clockSteps.isSome then s!"\t\tlgs.SyncServerClock(t, tc, srv, {goString advancePath})\n" else ""
+
+/-- The end of the actions' map and the run. A spec with a clock gets one more
+action that moves it by one of its steps: the model's, the case's, and with
+`-base-url` the server's through `advancePath` (on a server test, `srv`). -/
+def renderRun (info : ServiceInfo) (server : Option (String × String) := none) : String :=
+  let run := "\tt.Repeat(actions)\n"
+  match info.clockSteps with
+  | none => "}\n" ++ run
+  | some steps =>
+    let ss := ", ".intercalate (steps.map toString)
+    let (srv, path) := server.getD ("lgs.Server{}", "")
+    let act := s!"actions[\"advance\"] = func(t *rapid.T) \{\n" ++
+      s!"lgs.Advance(t, m, tc, {srv}, {goString path}, rapid.SampledFrom([]int\{{ss}}).Draw(t, \"seconds\"))\n}\n"
+    -- gofmt indents it.
+    match server with
+    | none => "}\n" ++ act ++ run
+    | some _ => "}\n" ++ s!"if lgs.CanAdvance({goString path}) \{\n" ++ act ++ "}\n" ++ run
+
 /-- The test drives a Handler (`TestSpec`), or a server through its routes
 (`TestServer`, with the generated HTTP client `newHTTPClient`; `url` is the
 expression of the server's base URL). -/
 inductive SpecTarget where
   | handler
-  | server (url : String)
+  /-- `srv` is the Go expression of the case's `lgs.Server`; `advancePath` the
+  routes' path that moves its clock with `-base-url` ("" for none). -/
+  | server (srv : String) (advancePath : String)
 
 /-- The drawers of the config and the operations' arguments, and `refTables`:
 `spec_gen_test.go` has them once per package, for the server tests too. -/
@@ -208,13 +236,13 @@ def renderSpecTest (info : ServiceInfo) (src : Name) (pkg : String) (model : Mod
   let sep := if info.config.isSome then ", " else ""
   let (testName, newHandler, doc) := match target with
     | .handler =>
-      ("TestSpec", s!"newTestHandler({configArg})",
+      ("TestSpec", s!"newTestHandler(tc{sep}{configArg})",
         "// TestSpec drives the Handler and the Lean reference model with the same\n" ++
         "// operations and compares every answer. The package must define, in a\n" ++
-        s!"// non-generated _test.go file:\n//\n//\tfunc newTestHandler({configParam}) Handler\n\n" ++
+        s!"// non-generated _test.go file:\n//\n//\tfunc newTestHandler(t *lgs.Case{sep}{configParam}) Handler\n\n" ++
         s!"const specHash = {goString hash}\n\n")
-    | .server url =>
-      ("TestServer", s!"newHTTPClient({url})",
+    | .server srv _ =>
+      ("TestServer", srv,
         "// TestServer drives a server through its HTTP routes, with the generated\n" ++
         "// client, and the Lean reference model with the same operations. The package\n" ++
         "// must define, in a non-generated _test.go file, a function that starts a\n" ++
@@ -226,7 +254,7 @@ def renderSpecTest (info : ServiceInfo) (src : Name) (pkg : String) (model : Mod
   out := out ++ doc
   out := out ++ s!"func {testName}(t *testing.T) \{\n" ++
     s!"\tm := lgs.StartModel(t, lgs.ModelPath({goString model.env}, {goString model.bin}, {goString model.exe}), specHash)\n" ++
-    "\tctx := t.Context()\n\trapid.Check(t, func(t *rapid.T) {\n"
+    "\tctx := t.Context()\n\trapid.Check(t, func(t *rapid.T) {\n\t\ttc := lgs.NewCase(t)\n"
   let refTables := renderRefTables info
   let hasIds := !refTables.isEmpty
   out := out ++ (if hasIds then "\t\trefs := lgs.NewRefs(refTables)\n" else "\t\trefs := lgs.NewRefs(nil)\n")
@@ -234,9 +262,12 @@ def renderSpecTest (info : ServiceInfo) (src : Name) (pkg : String) (model : Mod
   | some ty =>
     out := out ++ s!"\t\tconfig, configRaw, ok := {← drawExpr info ty "\"config\""}\n" ++
       "\t\tif !ok {\n\t\t\tt.Skip(\"the config breaks its rules\")\n\t\t}\n" ++
-      s!"\t\trefs.SeenCounts(m.Reset(t, configRaw))\n\t\th := {newHandler}\n"
-  | none => out := out ++ s!"\t\trefs.SeenCounts(m.Reset(t, nil))\n\t\th := {newHandler}\n"
-  out := out ++ "\t\tt.Repeat(map[string]func(*rapid.T){\n"
+      s!"\t\trefs.SeenCounts(m.Reset(t, configRaw))\n{syncClock info}"
+  | none => out := out ++ s!"\t\trefs.SeenCounts(m.Reset(t, nil))\n{syncClock info}"
+  out := out ++ match target with
+    | .handler => s!"\t\th := {newHandler}\n"
+    | .server _ path => s!"\t\tsrv := {newHandler}\n{syncServerClock info path}\t\th := newHTTPClient(srv)\n"
+  out := out ++ "\t\tactions := map[string]func(*rapid.T){\n"
   for op in info.ops do
     out := out ++ s!"\t\t\t{goString op.ctor.getString!}: func(t *rapid.T) \{\n"
     let (code, oks, kvs) ← renderArgs info op
@@ -259,14 +290,16 @@ def renderSpecTest (info : ServiceInfo) (src : Name) (pkg : String) (model : Mod
       if answersFeedArgs info then
         out := out ++ "\t\t\t\tif err == nil {\n\t\t\t\t\trefs.SeenIn(got)\n\t\t\t\t}\n"
     out := out ++ "\t\t\t},\n"
-  out := out ++ "\t\t})\n\t})\n}\n\n"
+  out := out ++ (match target with
+    | .handler => renderRun info
+    | .server _ path => renderRun info (some ("srv", path))) ++ "\t})\n}\n\n"
   match target with
   | .handler =>
     out := out ++ (← renderDrawers info)
     let imports := ["testing"] ++ (if hasIds then ["reflect"] else []) ++
       [lgsPath, "pgregory.net/rapid"]
     return header src pkg imports ++ out
-  | .server _ =>
+  | .server .. =>
     return header src pkg ["testing", lgsPath, "pgregory.net/rapid"] ++ out
 
 /-- `spec_gen_test.go` of a service tested through its server only: no

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/kitagry/lean-go-spec/go/lgs"
 )
@@ -16,7 +17,7 @@ import (
 const testKey = "test-key"
 
 func newTestServer(t *lgs.Case, prefs Prefs) lgs.Server {
-	srv := httptest.NewServer(newServer(testKey, t.Rand(), prefs))
+	srv := httptest.NewServer(newServer(testKey, t.Rand(), prefs, t.Clock().Now))
 	t.Cleanup(srv.Close)
 	return lgs.Server{URL: srv.URL, Header: http.Header{"Authorization": {"Bearer " + testKey}}}
 }
@@ -41,11 +42,15 @@ func TestServerBaseURL(t *testing.T) {
 	TestServer(t)
 }
 
-// resettable is newServer with POST /reset, which starts it over. Each start
-// has its own source, seeded alike, so a case's versions do not hang on the
-// cases before it.
+// resettable is newServer with POST /reset, which starts it over, and POST
+// /test/clock, which moves its clock ({"seconds": n}) or sets it ({"now": t}).
+// Each start has its own source, seeded alike, so a case's versions do not hang
+// on the cases before it.
 func resettable(key string) http.Handler {
-	start := func(prefs Prefs) http.Handler { return newServer(key, rand.New(rand.NewPCG(1, 2)), prefs) }
+	var clock lgs.Clock
+	start := func(prefs Prefs) http.Handler {
+		return newServer(key, rand.New(rand.NewPCG(1, 2)), prefs, clock.Now)
+	}
 	var mu sync.Mutex
 	cur := start(Prefs{})
 	mux := http.NewServeMux()
@@ -59,6 +64,20 @@ func resettable(key string) http.Handler {
 		mu.Lock()
 		cur = start(prefs)
 		mu.Unlock()
+	})
+	mux.HandleFunc("POST /test/clock", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Seconds int        `json:"seconds"`
+			Now     *time.Time `json:"now"`
+		}
+		if err := json.UnmarshalRead(r.Body, &req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if req.Now != nil {
+			clock.Set(*req.Now)
+		}
+		clock.Advance(time.Duration(req.Seconds) * time.Second)
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()

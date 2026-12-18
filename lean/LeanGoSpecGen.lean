@@ -82,8 +82,20 @@ def findSystem (env : Environment) (mod : Name) : Except String Name := do
   | [] => throw s!"no @[api_system] in {mod}"
   | ss => throw s!"several @[api_system] in {mod}: {ss}"
 
+/-- `body` with the import of package `time` when it names the package and the
+imports do not have it: the time a spec keeps (`time.Time`) reaches many files
+through their types, which is easier to see in the text than to track. Comment
+lines are left out, so a doc comment naming `time.Time` adds no unused import. -/
+def withTimeImport (body : String) : String :=
+  let code := "\n".intercalate ((body.splitOn "\n").filter fun l => !(l.trimAsciiStart.toString.startsWith "//"))
+  let names := ["time.Time", "time.Duration", "time.Second", "time.Unix"].any fun n => (code.splitOn n).length > 1
+  if !names || (body.splitOn "\t\"time\"\n").length > 1 then body
+  else match body.splitOn "import (\n" with
+    | [pre, post] => pre ++ "import (\n\t\"time\"\n" ++ post
+    | _ => body
+
 def writeGo (path : String) (body : String) : IO Unit := do
-  IO.FS.writeFile path body
+  IO.FS.writeFile path (withTimeImport body)
   gofmt path
   IO.println s!"wrote {path}"
 
@@ -214,7 +226,7 @@ def gen (a : Args) : IO Unit := do
   | none => removeGenerated s!"{a.out}/http_gen_test.go"
   if let some r := routes then
     writeGo s!"{a.out}/http_client_gen_test.go" (← IO.ofExcept <| renderClient info r a.module a.pkg)
-    let serverTest ← IO.ofExcept <| renderSpecTest info a.module a.pkg model hash (.server (serverURLExpr info r))
+    let serverTest ← IO.ofExcept <| renderSpecTest info a.module a.pkg model hash (.server (serverURLExpr info r) (r.advance.getD ""))
     let requests ← IO.ofExcept <| renderRouteRequests info r model
     writeGo s!"{a.out}/server_gen_test.go" (serverTest ++ "\n" ++ requests)
   else

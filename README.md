@@ -53,7 +53,7 @@ flowchart LR
 |---|---|
 | The spec in Lean: types and their rules, operations as a step function, invariants | A hunt for holes in the spec, with shrunk counterexamples |
 | Your Go implementation of the generated `Handler` interface | Go types whose constructors check the rules (`NewSeats`), the `Handler` interface, an HTTP layer |
-| One function in a `_test.go` file that hands your implementation to the tests: `func newTestHandler(config Capacity) Handler` | A [rapid](https://github.com/flyingmutant/rapid) test that compares your implementation with the reference model, operation by operation; a test that sends broken requests to the HTTP layer and the model |
+| One function in a `_test.go` file that hands your implementation to the tests: `func newTestHandler(t *lgs.Case, config Capacity) Handler` | A [rapid](https://github.com/flyingmutant/rapid) test that compares your implementation with the reference model, operation by operation; a test that sends broken requests to the HTTP layer and the model |
 | For a service that calls others: in the Lean spec, which requests each operation sends and what each reply does | Tests that run your service against the other services' specs as mocks, with faults on every call (lost requests and replies, delays, duplicates), checking invariants over all of them |
 
 Terms used below:

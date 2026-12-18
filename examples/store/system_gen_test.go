@@ -29,6 +29,7 @@ func TestSystem(t *testing.T) {
 	sys := lgs.StartModel(t, lgs.ModelPath("STORE_MODEL", "../.lake/build/bin", "store-model"), systemSpecHash)
 	ctx := t.Context()
 	rapid.Check(t, func(t *rapid.T) {
+		tc := lgs.NewCase(t)
 		refs := lgs.NewRefs(refTables)
 		inventoryConfig, _, ok := lgs.DrawList(t, "inventoryConfig", func(t *rapid.T, label string) (inventory.Stock, any, bool) { return drawinventoryStock(t, refs, label) })
 		if !ok {
@@ -43,7 +44,7 @@ func TestSystem(t *testing.T) {
 			t.Fatal(err)
 		}
 		net := lgs.NewNet(t)
-		h := newTestHandler(inventorytest.Faulty(inventoryModel, net), paymenttest.Faulty(paymentModel, net))
+		h := newTestHandler(tc, inventorytest.Faulty(inventoryModel, net), paymenttest.Faulty(paymentModel, net))
 		check := func(t *rapid.T) {
 			obs := Obs{}
 			if v, err := h.List(ctx); err != nil {

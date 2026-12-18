@@ -30,7 +30,7 @@ def neverEditedAtV3 (s : Notes.State) : Bool :=
 -- The model learns the server's version from get, takes it back in edit, and
 -- refuses a stale one; a new version must be one the note has not had.
 #guard (ServeTest.replies Notes.service [
-    "{\"$reset\":{\"muted\":[]}}",
+    "{\"$reset\":{\"muted\":[],\"perDay\":5}}",
     "{\"$tag\":\"add\",\"text\":\"a\"}",
     "{\"$observe\":{\"$tag\":\"get\",\"id\":0},\"out\":{\"ok\":{\"id\":0,\"text\":\"a\",\"tags\":[],\"read\":false,\"version\":\"x1\"}}}",
     "{\"$tag\":\"edit\",\"id\":0,\"text\":\"b\",\"version\":\"x0\"}",
@@ -43,7 +43,7 @@ def neverEditedAtV3 (s : Notes.State) : Bool :=
 -- The model run as a Handler (plain operations) answers a version of its own and
 -- keeps it, so an edit that sends it back succeeds, and a second one conflicts.
 #guard (ServeTest.replies Notes.service [
-    "{\"$reset\":{\"muted\":[]}}",
+    "{\"$reset\":{\"muted\":[],\"perDay\":5}}",
     "{\"$tag\":\"add\",\"text\":\"a\"}",
     "{\"$tag\":\"get\",\"id\":0}",
     "{\"$tag\":\"edit\",\"id\":0,\"text\":\"b\",\"version\":\"v0\"}",

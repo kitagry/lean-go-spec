@@ -62,6 +62,10 @@ structure Routes where
   `alsoHandler`, the package also gets `TestSpec` and `TestHTTP`, which drive a
   `Handler` of its own (`newTestHandler`). -/
   alsoHandler : Bool := false
+  /-- A path that moves the server's clock: `POST` with `{"seconds": n}` moves it
+  n seconds, and with `{"now": "<RFC 3339>"}` (after each reset) sets it. With
+  `-base-url`, the tests move a spec's clock only on a server that has one. -/
+  advance : Option String := none
 
 open Lean in
 initialize apiRoutesAttr : TagAttribute ←

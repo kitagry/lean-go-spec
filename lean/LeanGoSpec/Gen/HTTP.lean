@@ -125,7 +125,7 @@ sends a drawn body, maybe broken (`lgs.Mutate`), to the model and the HTTP
 layer. `values` is `CheckHTTP`'s; with `seen`, the ids the HTTP layer answers
 are drawn from later. -/
 def renderHTTPCases (info : ServiceInfo) (values seen : Bool) : Except String String := do
-  let mut out := "\t\tt.Repeat(map[string]func(*rapid.T){\n"
+  let mut out := "\t\tactions := map[string]func(*rapid.T){\n"
   for op in info.ops do
     let tag := op.ctor.getString!
     let (code, body) ← renderBody info op
@@ -143,7 +143,7 @@ def renderHTTPCases (info : ServiceInfo) (values seen : Bool) : Except String St
     else
       out := out ++ s!"\t\t\t\t{check}\n"
     out := out ++ "\t\t\t},\n"
-  return out ++ "\t\t})\n\t})\n}\n"
+  return out ++ renderRun info ++ "\t})\n}\n"
 
 /-- `TestHTTP` of a single service: the HTTP layer against the reference model,
 answer for answer. -/
@@ -155,14 +155,14 @@ def renderHTTPTest (info : ServiceInfo) (src : Name) (pkg : String) (model : Mod
     "// and to the reference model, and checks they answer alike.\n" ++
     "func TestHTTP(t *testing.T) {\n" ++
     s!"\tm := lgs.StartModel(t, lgs.ModelPath({goString model.env}, {goString model.bin}, {goString model.exe}), specHash)\n" ++
-    "\trapid.Check(t, func(t *rapid.T) {\n" ++
+    "\trapid.Check(t, func(t *rapid.T) {\n\t\ttc := lgs.NewCase(t)\n" ++
     (if hasIds then "\t\trefs := lgs.NewRefs(refTables)\n" else "\t\trefs := lgs.NewRefs(nil)\n")
   match info.config with
   | some ty =>
     out := out ++ s!"\t\tconfig, configRaw, ok := {← drawExpr info ty "\"config\""}\n" ++
       "\t\tif !ok {\n\t\t\tt.Skip(\"the config breaks its rules\")\n\t\t}\n" ++
-      "\t\trefs.SeenCounts(m.Reset(t, configRaw))\n\t\tsrv := NewHTTPHandler(newTestHandler(config))\n"
-  | none => out := out ++ "\t\trefs.SeenCounts(m.Reset(t, nil))\n\t\tsrv := NewHTTPHandler(newTestHandler())\n"
+      s!"\t\trefs.SeenCounts(m.Reset(t, configRaw))\n{syncClock info}\t\tsrv := NewHTTPHandler(newTestHandler(tc, config))\n"
+  | none => out := out ++ s!"\t\trefs.SeenCounts(m.Reset(t, nil))\n{syncClock info}\t\tsrv := NewHTTPHandler(newTestHandler(tc))\n"
   out := out ++ (← renderHTTPCases info (values := true) (seen := answersFeedArgs info))
   -- The drawers and refTables are the spec test's (spec_gen_test.go, same package).
   return header src pkg ["testing", lgsPath, "pgregory.net/rapid"] ++ out
@@ -181,7 +181,7 @@ def renderCallerHTTPTest (info : ServiceInfo) (src : Name) (pkg : String) (calle
     out := out ++ s!"\t{modelLocal c} := {c.pkg.pkg}test.Start(t)\n"
   out := out ++
     s!"\tm := lgs.StartModel(t, lgs.ModelPath({goString model.env}, {goString model.bin}, {goString model.exe}), systemSpecHash)\n" ++
-    "\trapid.Check(t, func(t *rapid.T) {\n" ++
+    "\trapid.Check(t, func(t *rapid.T) {\n\t\ttc := lgs.NewCase(t)\n" ++
     (if !(renderRefTables info).isEmpty then "\t\trefs := lgs.NewRefs(refTables)\n" else "\t\trefs := lgs.NewRefs(nil)\n")
   for c in callees do
     match c.config with
@@ -198,8 +198,8 @@ def renderCallerHTTPTest (info : ServiceInfo) (src : Name) (pkg : String) (calle
   | some ty =>
     out := out ++ s!"\t\tconfig, configRaw, ok := {← drawExpr info ty "\"config\""}\n" ++
       "\t\tif !ok {\n\t\t\tt.Skip(\"the config breaks its rules\")\n\t\t}\n" ++
-      s!"\t\trefs.SeenCounts(m.Reset(t, configRaw))\n\t\tsrv := NewHTTPHandler(newTestHandler(config, {models}))\n"
-  | none => out := out ++ s!"\t\trefs.SeenCounts(m.Reset(t, nil))\n\t\tsrv := NewHTTPHandler(newTestHandler({models}))\n"
+      s!"\t\trefs.SeenCounts(m.Reset(t, configRaw))\n{syncClock info}\t\tsrv := NewHTTPHandler(newTestHandler(tc, config, {models}))\n"
+  | none => out := out ++ s!"\t\trefs.SeenCounts(m.Reset(t, nil))\n{syncClock info}\t\tsrv := NewHTTPHandler(newTestHandler(tc, {models}))\n"
   out := out ++ (← renderHTTPCases info (values := false) (seen := true))
   let calleeImports := callees.map fun c => s!"{c.pkg.path}/{c.pkg.pkg}test"
   -- A callee's package, when the test names one of its types.

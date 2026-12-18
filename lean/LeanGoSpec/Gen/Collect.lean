@@ -113,6 +113,12 @@ partial def GoTy.usesOptional : GoTy → Bool
   | .ptr t | .slice t => t.usesOptional
   | _ => false
 
+/-- Whether `ty` is or holds a `LeanGoSpec.Time` (`time.Time`). -/
+partial def GoTy.usesTime : GoTy → Bool
+  | .named "time.Time" => true
+  | .ptr t | .slice t | .optional _ t => t.usesTime
+  | _ => false
+
 structure GoRule where
   field : Name
   /-- Same text as `T.validate`'s error on the Lean side. -/
@@ -240,6 +246,7 @@ partial def goType (e : Expr) : GenM GoTy := do
   | (``List, #[a]) => return .slice (← goValueType a "a List's element")
   | (``Option, #[a]) => return .ptr (← goValueType a "an Option's value")
   | (``LeanGoSpec.Optional, #[a]) => return .optional "" (← goValueType a "an Optional's value")
+  | (``LeanGoSpec.Time, #[]) => return .named "time.Time"
   | (``LeanGoSpec.Echo, #[]) =>
     let name ← qualifyExternal ``LeanGoSpec.Echo "Echo"
     unless (← get).seen.contains ``LeanGoSpec.Echo do
@@ -385,7 +392,16 @@ structure ServiceInfo where
   /-- The spec allows more than one answer (choices, or a check by hand): the
   tests check the Handler's answers instead of comparing them. -/
   checked : Bool := false
+  /-- The steps (seconds) the clock moves by, for a spec with a clock. -/
+  clockSteps : Option (List Nat) := none
   deriving Inhabited
+
+partial def readList (e : Expr) : MetaM (List Expr) := do
+  let e ← whnfD e
+  match e.getAppFnArgs with
+  | (``List.cons, #[_, x, xs]) => return x :: (← readList xs)
+  | (``List.nil, _) => return []
+  | _ => throwError "not a list literal: {e}"
 
 def stringLit (e : Expr) : MetaM String := do
   match ← whnfD e with
@@ -460,7 +476,17 @@ def collectServiceExpr (svc : Expr) (decl : Name) (external : List (NameSet × S
   let ((config, ops, error, extras), collected) ← go.run { external }
   let isSome (f : Name) := return (← field f).isAppOf ``Option.some
   let checked := (← isSome ``Service.stepWith) || (← isSome ``Service.checkWith)
-  return { decl, name, config, ops, error, collected, extras, warnings := readWarnings ops, checked }
+  let clockSteps ← match (← field ``Service.clock).getAppFnArgs with
+    | (``Option.some, #[_, c]) =>
+      let steps ← whnfD (mkApp2 (Lean.mkConst ``Clock.steps) (← field ``Service.State) c)
+      let xs ← readList steps
+      pure (some (← xs.mapM fun x => do
+        match ← evalNat (← whnfD x) with
+        | some n => pure n
+        | none => throwError "Clock.steps: not a number: {x}"))
+    | _ => pure none
+  return { decl, name, config, ops, error, collected, extras, warnings := readWarnings ops, checked,
+           clockSteps }
 where
   /-- Rule 4: every referenced row type should have an operation that reads a row. -/
   readWarnings (ops : Array GoOp) : Array String := Id.run do

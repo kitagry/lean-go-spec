@@ -20,6 +20,8 @@ type Refs struct {
 	configDrawn bool
 	// echoes are the Echo values answers showed, for Echo arguments.
 	echoes []string
+	// clock is the case's, for drawn times (DrawTime).
+	clock *Clock
 	// tables maps the generated id types to their tables, for SeenIn.
 	tables map[reflect.Type]string
 }

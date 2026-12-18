@@ -16,4 +16,6 @@ type Handler interface {
 	Next(ctx context.Context) (*NoteID, error)
 	// Replace the text, if `version` is the note's current one.
 	Edit(ctx context.Context, id NoteID, text Text, version Echo) error
+	// Hide the note from `next` for `minutes`, unread again.
+	Snooze(ctx context.Context, id NoteID, minutes Minutes) error
 }

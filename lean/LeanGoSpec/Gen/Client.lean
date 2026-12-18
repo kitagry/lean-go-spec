@@ -33,6 +33,7 @@ structure RoutesInfo where
   ignoreKeys : List String
   nullAsAbsent : Bool
   alsoHandler : Bool
+  advance : Option String
 
 def natLit (e : Expr) : MetaM Nat := do
   match ← evalNat (← instantiateMVars e) with
@@ -70,8 +71,11 @@ def readRoutes (routes : Name) : MetaM RoutesInfo := do
   let ignoreKeys ← (← readList (← field ``Routes.ignoreKeys)).mapM stringLit
   let nullAsAbsent := (← field ``Routes.nullAsAbsent).isConstOf ``Bool.true
   let alsoHandler := (← field ``Routes.alsoHandler).isConstOf ``Bool.true
+  let advance ← match (← field ``Routes.advance).getAppFnArgs with
+    | (``Option.some, #[_, p]) => some <$> stringLit p
+    | _ => pure none
   return ⟨routes, rs, errors, ← natLit (← field ``Routes.idBase), renames, lenient, reset,
-    ignoreKeys, nullAsAbsent, alsoHandler⟩
+    ignoreKeys, nullAsAbsent, alsoHandler, advance⟩
 
 /-- The `@[api_routes]` value in `mod` for the service `svc`, if any. -/
 def findRoutes (env : Environment) (mod : Name) (svc : Name) : MetaM (Option Name) := do
@@ -137,7 +141,7 @@ def serverURLExpr (info : ServiceInfo) (routes : RoutesInfo) : String :=
   let reset := match routes.reset with
     | some p => goString p
     | none => "\"\""
-  s!"lgs.ServerAt(t, {reset}, {raw}, func() lgs.Server \{ return newTestServer(lgs.NewCase(t){args}) })"
+  s!"lgs.ServerAt(t, {reset}, {raw}, func() lgs.Server \{ return newTestServer(tc{args}) })"
 
 /-- `TestServerRequests`: requests, some broken on purpose, sent to the server's
 own routes, with the server's own status codes and field names. Path arguments
@@ -152,16 +156,16 @@ def renderRouteRequests (info : ServiceInfo) (routes : RoutesInfo) (model : Mode
     "// rejects, and else an answer the spec allows.\n" ++
     "func TestServerRequests(t *testing.T) {\n" ++
     s!"\tm := lgs.StartModel(t, lgs.ModelPath({goString model.env}, {goString model.bin}, {goString model.exe}), specHash)\n" ++
-    "\trapid.Check(t, func(t *rapid.T) {\n" ++
+    "\trapid.Check(t, func(t *rapid.T) {\n\t\ttc := lgs.NewCase(t)\n" ++
     (if hasIds then "\t\trefs := lgs.NewRefs(refTables)\n" else "\t\trefs := lgs.NewRefs(nil)\n")
   match info.config with
   | some ty =>
     out := out ++ s!"\t\tconfig, configRaw, ok := {← drawExpr info ty "\"config\""}\n" ++
       "\t\tif !ok {\n\t\t\tt.Skip(\"the config breaks its rules\")\n\t\t}\n" ++
-      "\t\trefs.SeenCounts(m.Reset(t, configRaw))\n"
-  | none => out := out ++ "\t\trefs.SeenCounts(m.Reset(t, nil))\n"
-  out := out ++ s!"\t\trc := lgs.NewRouteClient({serverURLExpr info routes}, &routeShape)\n"
-  out := out ++ "\t\tt.Repeat(map[string]func(*rapid.T){\n"
+      s!"\t\trefs.SeenCounts(m.Reset(t, configRaw))\n{syncClock info}"
+  | none => out := out ++ s!"\t\trefs.SeenCounts(m.Reset(t, nil))\n{syncClock info}"
+  out := out ++ s!"\t\tsrv := {serverURLExpr info routes}\n{syncServerClock info (routes.advance.getD "")}\t\trc := lgs.NewRouteClient(srv, &routeShape)\n"
+  out := out ++ "\t\tactions := map[string]func(*rapid.T){\n"
   let mutate := if routes.lenient then "lgs.MutateKnownKeys" else "lgs.Mutate"
   let mut cases := 0
   for op in info.ops do
@@ -197,7 +201,7 @@ def renderRouteRequests (info : ServiceInfo) (routes : RoutesInfo) (model : Mode
     else
       out := out ++ s!"\t\t\t\t{check}\n"
     out := out ++ "\t\t\t},\n"
-  out := out ++ "\t\t})\n"
+  out := out ++ renderRun info (some ("srv", routes.advance.getD ""))
   -- Every operation left to TestServer: rc is not used.
   if cases == 0 then out := out ++ "\t\t_ = rc\n"
   return out ++ "\t})\n}\n"

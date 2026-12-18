@@ -20,6 +20,7 @@ func TestHTTP(t *testing.T) {
 	paymentModel := paymenttest.Start(t)
 	m := lgs.StartModel(t, lgs.ModelPath("STORE_CALLER_MODEL", "../.lake/build/bin", "store-caller-model"), systemSpecHash)
 	rapid.Check(t, func(t *rapid.T) {
+		tc := lgs.NewCase(t)
 		refs := lgs.NewRefs(refTables)
 		inventoryConfig, _, ok := lgs.DrawList(t, "inventoryConfig", func(t *rapid.T, label string) (inventory.Stock, any, bool) { return drawinventoryStock(t, refs, label) })
 		if !ok {
@@ -34,8 +35,8 @@ func TestHTTP(t *testing.T) {
 			t.Fatal(err)
 		}
 		refs.SeenCounts(m.Reset(t, nil))
-		srv := NewHTTPHandler(newTestHandler(inventoryModel, paymentModel))
-		t.Repeat(map[string]func(*rapid.T){
+		srv := NewHTTPHandler(newTestHandler(tc, inventoryModel, paymentModel))
+		actions := map[string]func(*rapid.T){
 			"place": func(t *rapid.T) {
 				_, linesRaw, _ := lgs.DrawList(t, "lines", func(t *rapid.T, label string) (inventory.Line, any, bool) { return drawinventoryLine(t, refs, label) })
 				_, amountRaw, _ := drawpaymentAmount(t, refs, "amount")
@@ -67,6 +68,7 @@ func TestHTTP(t *testing.T) {
 					refs.SeenIn(got)
 				}
 			},
-		})
+		}
+		t.Repeat(actions)
 	})
 }

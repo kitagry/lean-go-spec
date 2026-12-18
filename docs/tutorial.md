@@ -348,17 +348,21 @@ func (m *Memory) Get(_ context.Context, id BookingID) (BookingView, error) {
 ```
 
 The generated tests call `newTestHandler` to get a fresh implementation for each
-case. Define it in `tickets/handler_test.go`:
+case. It is given the case (`*lgs.Case`: a clock, a random source and a
+temporary directory, for implementations that need them; not this one). Define
+it in `tickets/handler_test.go`:
 
 ```go
 package tickets
 
-func newTestHandler(c Capacity) Handler { return NewMemory(c) }
+import "github.com/kitagry/lean-go-spec/go/lgs"
+
+func newTestHandler(_ *lgs.Case, c Capacity) Handler { return NewMemory(c) }
 ```
 
 ```
 $ go test ./...
-ok  	example.com/tickets/tickets	0.162s
+ok  	example.com/tickets/tickets	0.186s
 ```
 
 ## 7. Catch a bug
@@ -372,12 +376,12 @@ booking that takes exactly the free seats:
 
 ```
 $ go test -run TestSpec ./tickets/
---- FAIL: TestSpec (0.02s)
-    spec_gen_test.go:24: [rapid] failed after 0 tests: map[$tag:book seats:2]: model answered 0, handler answered "soldOut"
+--- FAIL: TestSpec (0.08s)
+    spec_gen_test.go:24: [rapid] failed after 2 tests: map[$tag:book seats:2]: model answered 0, handler answered "soldOut"
         ...
-    model.go:141: [rapid] draw config.val: 0x2
-    spec_gen_test.go:32: [rapid] draw action: "book"
-    spec_gen_test.go:71: [rapid] draw seats.val: 0x2
+    model.go:146: [rapid] draw config.val: 0x2
+    spec_gen_test.go:62: [rapid] draw action: "book"
+    spec_gen_test.go:73: [rapid] draw seats.val: 0x2
 ```
 
 The counterexample is shrunk: a capacity of 2 and one booking of 2 seats.
@@ -594,7 +598,7 @@ func (m *Memory) Draw(context.Context) (BookingID, error) {
 
 ```
 $ go test ./...
-ok  	example.com/tickets/tickets	0.203s
+ok  	example.com/tickets/tickets	0.166s
 ```
 
 The tests send each answer to the reference model, which checks it against the
@@ -603,14 +607,14 @@ wins twice:
 
 ```
 $ go test -run TestSpec ./tickets/
---- FAIL: TestSpec (0.14s)
-    spec_gen_test.go:24: [rapid] failed after 3 tests: map[$tag:draw]: the spec does not allow the handler's answer {"ok":0}: no answer the spec allows; it allows [{"error":"notFound"}]
+--- FAIL: TestSpec (0.15s)
+    spec_gen_test.go:24: [rapid] failed after 0 tests: map[$tag:draw]: the spec does not allow the handler's answer {"ok":0}: no answer the spec allows; it allows [{"error":"notFound"}]
         ...
-    model.go:141: [rapid] draw config.val: 0x1
-    spec_gen_test.go:32: [rapid] draw action: "book"
-    spec_gen_test.go:79: [rapid] draw seats.val: 0x1
-    spec_gen_test.go:32: [rapid] draw action: "draw"
-    spec_gen_test.go:32: [rapid] draw action: "draw"
+    model.go:146: [rapid] draw config.val: 0x1
+    spec_gen_test.go:70: [rapid] draw action: "book"
+    spec_gen_test.go:81: [rapid] draw seats.val: 0x1
+    spec_gen_test.go:70: [rapid] draw action: "draw"
+    spec_gen_test.go:70: [rapid] draw action: "draw"
 ```
 
 ## 10. Test a server that has its own routes
@@ -756,9 +760,9 @@ $ go generate ./...
 wrote tickets/http_client_gen_test.go
 wrote tickets/server_gen_test.go
 $ go test -v -run 'TestServer' ./tickets/
---- PASS: TestServer (0.22s)
---- PASS: TestServerRequests (0.27s)
-ok  	example.com/tickets/tickets	0.501s
+--- PASS: TestServer (0.35s)
+--- PASS: TestServerRequests (0.41s)
+ok  	example.com/tickets/tickets	0.761s
 ```
 
 `TestServer` runs `TestSpec`'s operations through the routes. `TestServerRequests`
@@ -769,12 +773,12 @@ Now forget the `ErrSoldOut` case in `writeError`, a bug `TestSpec` cannot see:
 
 ```
 $ go test -run 'TestServer$' ./tickets/
---- FAIL: TestServer (0.09s)
-    server_gen_test.go:25: [rapid] failed after 5 tests: handler returned an error outside the spec: POST /bookings: unexpected status 500: soldOut
+--- FAIL: TestServer (1.00s)
+    server_gen_test.go:25: [rapid] failed after 0 tests: handler returned an error outside the spec: POST /bookings: unexpected status 500: soldOut
         ...
     model.go:146: [rapid] draw config.val: 0x0
-    server_gen_test.go:33: [rapid] draw action: "book"
-    spec_gen_test.go:79: [rapid] draw seats.val: 0x1
+    server_gen_test.go:72: [rapid] draw action: "book"
+    spec_gen_test.go:81: [rapid] draw seats.val: 0x1
 ```
 
 `go test -run TestServer ./tickets/ -args -base-url=http://host:port` drives a

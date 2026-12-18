@@ -4,6 +4,8 @@ import (
 	"context"
 	"math/rand/v2"
 	"os"
+
+	"github.com/kitagry/lean-go-spec/go/lgs"
 )
 
 // memory shows a random item among those that can be shown: an answer the
@@ -11,9 +13,13 @@ import (
 type memory struct {
 	items []ItemView
 	bug   string
+	rnd   *rand.Rand
 }
 
-func newTestHandler() Handler { return &memory{bug: os.Getenv("PICK_BUG")} }
+// The pick is random, seeded from the case so a failing case runs again the same way.
+func newTestHandler(t *lgs.Case) Handler {
+	return &memory{bug: os.Getenv("PICK_BUG"), rnd: t.Rand()}
+}
 
 func (m *memory) Add(_ context.Context, hidden bool) (ItemID, error) {
 	id := ItemID(len(m.items))
@@ -31,7 +37,7 @@ func (m *memory) Next(context.Context) (ItemID, error) {
 	if len(showable) == 0 {
 		return 0, ErrEmpty
 	}
-	id := showable[rand.IntN(len(showable))]
+	id := showable[m.rnd.IntN(len(showable))]
 	m.items[id].Shown = true
 	return id, nil
 }

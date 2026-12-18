@@ -23,14 +23,19 @@ func TestServer(t *testing.T) {
 	m := lgs.StartModel(t, lgs.ModelPath("NOTES_MODEL", "../../../lean/.lake/build/bin", "notes-model"), specHash)
 	ctx := t.Context()
 	rapid.Check(t, func(t *rapid.T) {
+		tc := lgs.NewCase(t)
 		refs := lgs.NewRefs(refTables)
 		config, configRaw, ok := drawPrefs(t, refs, "config")
 		if !ok {
 			t.Skip("the config breaks its rules")
 		}
 		refs.SeenCounts(m.Reset(t, configRaw))
-		h := newHTTPClient(lgs.ServerAt(t, "/reset", configRaw, func() lgs.Server { return newTestServer(lgs.NewCase(t), config) }))
-		t.Repeat(map[string]func(*rapid.T){
+		m.SyncClock(t, tc)
+		refs.UseClock(tc.Clock())
+		srv := lgs.ServerAt(t, "/reset", configRaw, func() lgs.Server { return newTestServer(tc, config) })
+		lgs.SyncServerClock(t, tc, srv, "/test/clock")
+		h := newHTTPClient(srv)
+		actions := map[string]func(*rapid.T){
 			"add": func(t *rapid.T) {
 				text, textRaw, textOK := drawText(t, refs, "text")
 				title, titleRaw, titleOK := lgs.DrawOptional(t, "title", func(t *rapid.T, label string) (string, any, bool) { return lgs.Value(refs.DrawString(t, label, -1)) }, func(v string, set bool) Optional[string] { return Optional[string]{Val: v, Set: set} })
@@ -74,7 +79,23 @@ func TestServer(t *testing.T) {
 				}
 				lgs.Observe[Err](t, m, op, nil, h.Edit(ctx, id, text, version))
 			},
-		})
+			"snooze": func(t *rapid.T) {
+				id, idRaw, _ := lgs.DrawRef[NoteID](t, refs, "Notes.Note", "id")
+				minutes, minutesRaw, minutesOK := drawMinutes(t, refs, "minutes")
+				op := lgs.Op("snooze", "id", idRaw, "minutes", minutesRaw)
+				if !(minutesOK) {
+					lgs.ExpectInvalid(t, m, op)
+					return
+				}
+				lgs.Observe[Err](t, m, op, nil, h.Snooze(ctx, id, minutes))
+			},
+		}
+		if lgs.CanAdvance("/test/clock") {
+			actions["advance"] = func(t *rapid.T) {
+				lgs.Advance(t, m, tc, srv, "/test/clock", rapid.SampledFrom([]int{60, 600, 3600, 86400}).Draw(t, "seconds"))
+			}
+		}
+		t.Repeat(actions)
 	})
 }
 
@@ -85,14 +106,19 @@ func TestServer(t *testing.T) {
 func TestServerRequests(t *testing.T) {
 	m := lgs.StartModel(t, lgs.ModelPath("NOTES_MODEL", "../../../lean/.lake/build/bin", "notes-model"), specHash)
 	rapid.Check(t, func(t *rapid.T) {
+		tc := lgs.NewCase(t)
 		refs := lgs.NewRefs(refTables)
 		config, configRaw, ok := drawPrefs(t, refs, "config")
 		if !ok {
 			t.Skip("the config breaks its rules")
 		}
 		refs.SeenCounts(m.Reset(t, configRaw))
-		rc := lgs.NewRouteClient(lgs.ServerAt(t, "/reset", configRaw, func() lgs.Server { return newTestServer(lgs.NewCase(t), config) }), &routeShape)
-		t.Repeat(map[string]func(*rapid.T){
+		m.SyncClock(t, tc)
+		refs.UseClock(tc.Clock())
+		srv := lgs.ServerAt(t, "/reset", configRaw, func() lgs.Server { return newTestServer(tc, config) })
+		lgs.SyncServerClock(t, tc, srv, "/test/clock")
+		rc := lgs.NewRouteClient(srv, &routeShape)
+		actions := map[string]func(*rapid.T){
 			"add": func(t *rapid.T) {
 				_, textRaw, _ := drawText(t, refs, "text")
 				_, titleRaw, _ := lgs.DrawOptional(t, "title", func(t *rapid.T, label string) (string, any, bool) { return lgs.Value(refs.DrawString(t, label, -1)) }, func(v string, set bool) Optional[string] { return Optional[string]{Val: v, Set: set} })
@@ -122,6 +148,18 @@ func TestServerRequests(t *testing.T) {
 				c := lgs.RouteCase{Tag: "edit", Method: "PUT", Path: "/notes/" + lgs.RawPathArg(idRaw, 1), PathArgs: map[string]any{"id": idRaw}, Body: lgs.MutateKnownKeys(t, map[string]any{"text": textRaw, "version": versionRaw}), OK: lgs.Statuses{OK: 200}}
 				lgs.CheckRoute[Err, struct{}](t, m, rc, c, false)
 			},
-		})
+			"snooze": func(t *rapid.T) {
+				_, idRaw, _ := lgs.DrawRef[NoteID](t, refs, "Notes.Note", "id")
+				_, minutesRaw, _ := drawMinutes(t, refs, "minutes")
+				c := lgs.RouteCase{Tag: "snooze", Method: "POST", Path: "/notes/" + lgs.RawPathArg(idRaw, 1) + "/snooze", PathArgs: map[string]any{"id": idRaw}, Body: lgs.MutateKnownKeys(t, map[string]any{"minutes": minutesRaw}), OK: lgs.Statuses{OK: 200}}
+				lgs.CheckRoute[Err, struct{}](t, m, rc, c, false)
+			},
+		}
+		if lgs.CanAdvance("/test/clock") {
+			actions["advance"] = func(t *rapid.T) {
+				lgs.Advance(t, m, tc, srv, "/test/clock", rapid.SampledFrom([]int{60, 600, 3600, 86400}).Draw(t, "seconds"))
+			}
+		}
+		t.Repeat(actions)
 	})
 }

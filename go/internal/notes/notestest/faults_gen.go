@@ -40,3 +40,8 @@ func (f faulty) Edit(ctx context.Context, id notes.NoteID, text notes.Text, vers
 	_, err := lgs.Call(f.n, isSpecErr, func() (struct{}, error) { return struct{}{}, f.h.Edit(ctx, id, text, version) })
 	return err
 }
+
+func (f faulty) Snooze(ctx context.Context, id notes.NoteID, minutes notes.Minutes) error {
+	_, err := lgs.Call(f.n, isSpecErr, func() (struct{}, error) { return struct{}{}, f.h.Snooze(ctx, id, minutes) })
+	return err
+}

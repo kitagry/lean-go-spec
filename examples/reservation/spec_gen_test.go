@@ -14,22 +14,23 @@ import (
 // operations and compares every answer. The package must define, in a
 // non-generated _test.go file:
 //
-//	func newTestHandler(config Capacity) Handler
+//	func newTestHandler(t *lgs.Case, config Capacity) Handler
 
-const specHash = "12419030405733161310"
+const specHash = "7104264278788940028"
 
 func TestSpec(t *testing.T) {
 	m := lgs.StartModel(t, lgs.ModelPath("RESERVATION_MODEL", "../.lake/build/bin", "reservation-model"), specHash)
 	ctx := t.Context()
 	rapid.Check(t, func(t *rapid.T) {
+		tc := lgs.NewCase(t)
 		refs := lgs.NewRefs(refTables)
 		config, configRaw, ok := drawCapacity(t, refs, "config")
 		if !ok {
 			t.Skip("the config breaks its rules")
 		}
 		refs.SeenCounts(m.Reset(t, configRaw))
-		h := newTestHandler(config)
-		t.Repeat(map[string]func(*rapid.T){
+		h := newTestHandler(tc, config)
+		actions := map[string]func(*rapid.T){
 			"create": func(t *rapid.T) {
 				seats, seatsRaw, seatsOK := drawSeats(t, refs, "seats")
 				op := lgs.Op("create", "seats", seatsRaw)
@@ -67,7 +68,8 @@ func TestSpec(t *testing.T) {
 					refs.SeenIn(got)
 				}
 			},
-		})
+		}
+		t.Repeat(actions)
 	})
 }
 

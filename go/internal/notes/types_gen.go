@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -205,15 +206,54 @@ func (x *Tag) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// PerDay is Notes.PerDay.
+//
+// How many notes `next` answers in a day.
+// Only NewPerDay makes a valid value.
+type PerDay struct {
+	val uint32
+}
+
+// NewPerDay checks the rules of Notes.PerDay in order.
+func NewPerDay(val uint32) (PerDay, error) {
+	if !(1 <= val) {
+		return PerDay{}, &ValidationError{Type: "PerDay", Rule: "min: 1 ≤ val", Value: val}
+	}
+	if !(val <= 5) {
+		return PerDay{}, &ValidationError{Type: "PerDay", Rule: "max: val ≤ 5", Value: val}
+	}
+	return PerDay{val: val}, nil
+}
+
+func (x PerDay) Val() uint32 { return x.val }
+
+func (x PerDay) MarshalJSON() ([]byte, error) { return json.Marshal(x.val) }
+
+func (x *PerDay) UnmarshalJSON(b []byte) error {
+	var raw uint32
+	if n, err := decodeNat(jsontext.Value(b), "PerDay", math.MaxUint32); err != nil {
+		return err
+	} else {
+		raw = uint32(n)
+	}
+	v, err := NewPerDay(raw)
+	if err != nil {
+		return err
+	}
+	*x = v
+	return nil
+}
+
 // Prefs is Notes.Prefs.
 //
 // The config: notes with one of these tags never come up in `next`.
 type Prefs struct {
-	Muted []Tag `json:"muted"`
+	Muted  []Tag  `json:"muted"`
+	PerDay PerDay `json:"perDay"`
 }
 
 func (x *Prefs) UnmarshalJSON(b []byte) error {
-	m, err := decodeObject(b, "Prefs", "muted")
+	m, err := decodeObject(b, "Prefs", "muted", "perDay")
 	if err != nil {
 		return err
 	}
@@ -234,6 +274,15 @@ func (x *Prefs) UnmarshalJSON(b []byte) error {
 					return err
 				}
 			}
+		}
+	}
+	{
+		raw, err := decodeKey(m, "Prefs", "perDay")
+		if err != nil {
+			return err
+		}
+		if err := decodeNotNull(raw, "Prefs.perDay", &v.PerDay); err != nil {
+			return err
 		}
 	}
 	*x = v
@@ -338,16 +387,17 @@ func (e Echo) EchoValue() string { return string(e) }
 
 // NoteView is Notes.NoteView.
 type NoteView struct {
-	ID      NoteID           `json:"id"`
-	Text    string           `json:"text"`
-	Title   Optional[string] `json:"title,omitzero"`
-	Tags    []string         `json:"tags"`
-	Read    bool             `json:"read"`
-	Version Echo             `json:"version"`
+	ID       NoteID              `json:"id"`
+	Text     string              `json:"text"`
+	Title    Optional[string]    `json:"title,omitzero"`
+	Tags     []string            `json:"tags"`
+	Read     bool                `json:"read"`
+	Version  Echo                `json:"version"`
+	RemindAt Optional[time.Time] `json:"remindAt,omitzero"`
 }
 
 func (x *NoteView) UnmarshalJSON(b []byte) error {
-	m, err := decodeObject(b, "NoteView", "id", "text", "title", "tags", "read", "version")
+	m, err := decodeObject(b, "NoteView", "id", "text", "title", "tags", "read", "version", "remindAt")
 	if err != nil {
 		return err
 	}
@@ -415,6 +465,53 @@ func (x *NoteView) UnmarshalJSON(b []byte) error {
 			return err
 		}
 	}
+	if raw, ok := m["remindAt"]; ok {
+		if raw.Kind() == 'n' {
+			return errOptionalNull("NoteView.remindAt")
+		}
+		if err := decodeTime(raw, "NoteView.remindAt", &v.RemindAt.Val); err != nil {
+			return err
+		}
+		v.RemindAt.Set = true
+	}
+	*x = v
+	return nil
+}
+
+// Minutes is Notes.Minutes.
+//
+// How long a snooze lasts.
+// Only NewMinutes makes a valid value.
+type Minutes struct {
+	val uint32
+}
+
+// NewMinutes checks the rules of Notes.Minutes in order.
+func NewMinutes(val uint32) (Minutes, error) {
+	if !(1 <= val) {
+		return Minutes{}, &ValidationError{Type: "Minutes", Rule: "min: 1 ≤ val", Value: val}
+	}
+	if !(val <= 1440) {
+		return Minutes{}, &ValidationError{Type: "Minutes", Rule: "max: val ≤ 1440", Value: val}
+	}
+	return Minutes{val: val}, nil
+}
+
+func (x Minutes) Val() uint32 { return x.val }
+
+func (x Minutes) MarshalJSON() ([]byte, error) { return json.Marshal(x.val) }
+
+func (x *Minutes) UnmarshalJSON(b []byte) error {
+	var raw uint32
+	if n, err := decodeNat(jsontext.Value(b), "Minutes", math.MaxUint32); err != nil {
+		return err
+	} else {
+		raw = uint32(n)
+	}
+	v, err := NewMinutes(raw)
+	if err != nil {
+		return err
+	}
 	*x = v
 	return nil
 }
@@ -441,4 +538,21 @@ func (e *Err) UnmarshalJSON(b []byte) error {
 		return nil
 	}
 	return fmt.Errorf("unknown Err %q", s)
+}
+
+// decodeTime reads an RFC 3339 time as the Lean model does: as time.Time's JSON
+// decoding reads it, and not before 1970 (a broken rule).
+func decodeTime(raw jsontext.Value, typ string, v *time.Time) error {
+	if raw.Kind() != '"' {
+		return fmt.Errorf("%s: expected a time, got %s", typ, raw)
+	}
+	var t time.Time
+	if err := t.UnmarshalJSON(raw); err != nil {
+		return fmt.Errorf("%s: %w", typ, err)
+	}
+	if t.Before(time.Unix(0, 0)) {
+		return &ValidationError{Type: typ, Rule: "from 1970", Value: string(raw)}
+	}
+	*v = t
+	return nil
 }

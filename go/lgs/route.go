@@ -17,6 +17,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
@@ -396,7 +397,7 @@ func CheckRoute[E APIError, T any](t *rapid.T, m *Model, rc RouteClient, c Route
 	if err := json.Unmarshal(r.OK, &w); err != nil {
 		fail("decode the model's answer: " + err.Error())
 	}
-	if diff := cmp.Diff(w, answer, allFields, cmpopts.EquateEmpty()); diff != "" {
+	if diff := cmp.Diff(w, answer, allFields, timeToSecond, cmpopts.EquateEmpty()); diff != "" {
 		fail("answers differ (-model +server):\n" + diff)
 	}
 	return answer, true
@@ -492,10 +493,18 @@ type Server struct {
 
 // Case is a case of a generated server test: a rapid.T with what starting a
 // server needs, such as a directory that is removed when the case ends.
-type Case struct{ *rapid.T }
+type Case struct {
+	*rapid.T
+	clock *Clock
+}
 
 // NewCase wraps t.
-func NewCase(t *rapid.T) *Case { return &Case{t} }
+func NewCase(t *rapid.T) *Case { return &Case{T: t, clock: &Clock{now: time.Unix(0, 0).UTC()}} }
+
+// Clock is the case's clock, which the test moves: give its Now to the
+// implementation in place of time.Now. For a spec with a clock it starts at
+// the spec's time and moves as the spec's does.
+func (c *Case) Clock() *Clock { return c.clock }
 
 // TempDir is a new directory, removed when the case ends.
 func (c *Case) TempDir() string {
@@ -523,6 +532,30 @@ func addHeader(req *http.Request, h http.Header) {
 	}
 }
 
+// postJSON POSTs body as JSON to u with header, and fails t unless the answer
+// is a 2xx; what names the endpoint in the failure.
+func postJSON(t *rapid.T, u string, header http.Header, body any, what string) {
+	b, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, u, bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	addHeader(req, header)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		t.Fatalf("POST %s %s: %s answers %d: %s", u, b, what, resp.StatusCode, got)
+	}
+}
+
 // ServerAt is the server a case drives: with -base-url, that server (with the
 // -header flags), put back to the start by POSTing configRaw to resetPath
 // (which the spec's routes declare); else a fresh one from start.
@@ -533,25 +566,6 @@ func ServerAt(t *rapid.T, resetPath string, configRaw any, start func() Server) 
 	if resetPath == "" {
 		t.Fatal("-base-url: the routes declare no reset path, so the server cannot be put back to the start before each case")
 	}
-	b, err := json.Marshal(configRaw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u := strings.TrimSuffix(*baseURL, "/") + resetPath
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, u, bytes.NewReader(b))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	addHeader(req, http.Header(baseHeader))
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, _ := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		t.Fatalf("POST %s %s: reset answers %d: %s", u, b, resp.StatusCode, body)
-	}
+	postJSON(t, strings.TrimSuffix(*baseURL, "/")+resetPath, http.Header(baseHeader), configRaw, "reset")
 	return Server{URL: *baseURL, Header: http.Header(baseHeader).Clone()}
 }

@@ -9,7 +9,7 @@ import (
 	"pgregory.net/rapid"
 )
 
-const specHash = "12680717941176445474"
+const specHash = "14618735149237973110"
 
 func drawPrefs(t *rapid.T, refs *lgs.Refs, label string) (Prefs, any, bool) {
 	var v Prefs
@@ -21,12 +21,24 @@ func drawPrefs(t *rapid.T, refs *lgs.Refs, label string) (Prefs, any, bool) {
 		raw["muted"] = xr
 		ok = ok && xok
 	}
+	{
+		x, xr, xok := drawPerDay(t, refs, label+".perDay")
+		v.PerDay = x
+		raw["perDay"] = xr
+		ok = ok && xok
+	}
 	return v, raw, ok
 }
 
 func drawTag(t *rapid.T, refs *lgs.Refs, label string) (Tag, any, bool) {
 	val := refs.DrawString(t, label+".val", 20)
 	v, err := NewTag(val)
+	return v, val, err == nil
+}
+
+func drawPerDay(t *rapid.T, refs *lgs.Refs, label string) (PerDay, any, bool) {
+	val := rapid.Uint32Range(0, 6).Draw(t, label+".val")
+	v, err := NewPerDay(val)
 	return v, val, err == nil
 }
 
@@ -40,6 +52,12 @@ func drawTags(t *rapid.T, refs *lgs.Refs, label string) (Tags, any, bool) {
 	val, valRaw, valOK := lgs.DrawListNear(t, label+".val", 10, func(t *rapid.T, label string) (Tag, any, bool) { return drawTag(t, refs, label) })
 	v, err := NewTags(val)
 	return v, valRaw, err == nil && valOK
+}
+
+func drawMinutes(t *rapid.T, refs *lgs.Refs, label string) (Minutes, any, bool) {
+	val := uint32(lgs.NearBound(t, label+".val", 20, 1440))
+	v, err := NewMinutes(val)
+	return v, val, err == nil
 }
 
 var refTables = map[reflect.Type]string{

@@ -1,8 +1,12 @@
 package reservation
 
-import "os"
+import (
+	"os"
 
-func newTestHandler(c Capacity) Handler {
+	"github.com/kitagry/lean-go-spec/go/lgs"
+)
+
+func newTestHandler(_ *lgs.Case, c Capacity) Handler {
 	// go test keys its result cache only on environment variables read while a
 	// test runs, and bugs_test.go reads RESERVATION_BUG in init, which it does
 	// not see. Without this read, `RESERVATION_BUG=<name> go test` replays a

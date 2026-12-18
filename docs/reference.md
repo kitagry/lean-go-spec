@@ -338,9 +338,9 @@ directory of its generated Go package, whose last element is the package name).
 You write the implementation and one function in a `_test.go` file:
 
 ```go
-func newTestHandler(config Capacity) Handler                         // a service with a config
-func newTestHandler() Handler                                       // without
-func newTestHandler(inventory InventoryClient, payment PaymentClient) Handler  // a caller
+func newTestHandler(t *lgs.Case, config Capacity) Handler                         // a service with a config
+func newTestHandler(t *lgs.Case) Handler                                          // without
+func newTestHandler(t *lgs.Case, inventory InventoryClient, payment PaymentClient) Handler  // a caller
 ```
 
 The tests find a model in the lake package's `.lake/build/bin`, by its path
@@ -521,6 +521,7 @@ def routes : Routes where
 | `nullAsAbsent` | The server reads a `null` as a key that is not there (as Go's `encoding/json` does with a pointer), and may answer one so: a `null` under the key of an `Optional` is absent, on both sides; an `Option`'s `null` still means `none` (keys are told apart by name, so one name should not be an `Optional` in one place and an `Option` in another) (false) |
 | `reset` | A path that puts the server back to the start, for `-base-url` (none) |
 | `alsoHandler` | Also generate `TestSpec` and `TestHTTP` on the package's `newTestHandler` (false) |
+| `advance` | For a spec with a clock and `-base-url`: a path that sets the server's clock (`POST {"now": "<RFC 3339>"}`, after each reset) and moves it (`POST {"seconds": n}`); without one, the clock stands still (none) |
 
 You write, in a `_test.go` file, a function that starts a fresh server for
 each case and returns its URL and the headers every request needs
@@ -535,8 +536,10 @@ func newTestServer(t *lgs.Case, config Capacity) lgs.Server {
 ```
 
 For a service without a config, `func newTestServer(t *lgs.Case) lgs.Server`.
-`lgs.Case` is the case's `rapid.T`, with `TempDir` (removed when the case ends)
-and `Rand` (a `*rand.Rand` seeded from the case).
+`lgs.Case` is the case's `rapid.T`, with `TempDir` (removed when the case ends),
+`Rand` (a `*rand.Rand` seeded from the case) and `Clock` (give its `Now` to the
+server in place of `time.Now`: for a spec with a clock, it is at the spec's time
+and moves as the spec's does).
 
 With routes, the tests drive the server only: there is no `TestSpec`,
 `TestHTTP` or `newTestHandler`. `alsoHandler := true` keeps them, for a package
@@ -587,7 +590,7 @@ The names a rename touches, all of them:
 |---|---|
 | The tool and the Go library's import path | `lean/LeanGoSpec/Gen/Names.lean` (`toolName`, `lgsPath`) — the generated code and the codegen's messages take them from there |
 | The lake packages | `lean/lakefile.toml` (`name`, the `lean-go-spec` executable), `examples/lakefile.toml` (`name`, `require`); the `lake-manifest.json` beside each, which `lake update` rewrites |
-| The Go module | `go/go.mod`, `examples/go.mod` (`require`, `replace`), the import paths in the examples' hand-written Go files and `go/internal/notes/server_test.go`, the package doc of `go/lgs/proc.go` |
+| The Go module | `go/go.mod`, `examples/go.mod` (`require`, `replace`), the import paths in the examples' hand-written Go files and the fixtures' `_test.go` files (`go/internal/notes/server_test.go`, `go/internal/{fixture,pick}/handler_test.go`), the package doc of `go/lgs/proc.go` |
 | The Lean library | the `LeanGoSpec` directory and module names, `import LeanGoSpec...` in specs |
 | The codegen command | `examples/gen.sh`, `go/internal/fixture/gen.go`, `go/internal/pick/gen.go`, `go/internal/notes/gen.go`, the doc comment of `lean/LeanGoSpecGen.lean` |
 | Generated Go files (`*_gen.go`, `*_gen_test.go`) | none to edit: `go generate` rewrites them from `Names.lean` |

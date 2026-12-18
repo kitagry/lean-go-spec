@@ -189,6 +189,8 @@ partial def decodeInto (target raw what : String) (ty : GoTy) (indent : String) 
   | .ptr t =>
     s!"{indent}if {raw}.Kind() != 'n' \{\n{indent}\tvar p {t.render}\n" ++ decodeInto "p" raw what t (indent ++ "\t") ++
       s!"{indent}\t{target} = &p\n{indent}}\n"
+  | .named "time.Time" =>
+    s!"{indent}if err := decodeTime({raw}, {goString what}, &{target}); err != nil \{\n{indent}\treturn err\n{indent}}\n"
   | .optional _ t =>
     -- A value that is there (an absent key is the field's business, decodeField).
     s!"{indent}if {raw}.Kind() == 'n' \{\n{indent}\treturn errOptionalNull({goString what})\n{indent}}\n" ++
@@ -308,6 +310,17 @@ def renderDecl (errorType : String) : GoDecl → String
     s!"// {name} points at one {target} (LeanGoSpec.Ref). Ids are numbered from 0 in creation order.\ntype {name} uint32\n\n" ++
       s!"func (x *{name}) UnmarshalJSON(b []byte) error \{\n\tn, err := decodeNat(jsontext.Value(b), {goString name}, math.MaxUint32)\n\tif err != nil \{\n\t\treturn err\n\t}\n\t*x = {name}(n)\n\treturn nil\n}\n\n"
 
+/-- Reading a `LeanGoSpec.Time`: RFC 3339 as `time.Time`'s JSON decoding reads
+it (stricter than `time.Parse`, as the Lean model is), from 1970 on. -/
+def timeHelpers : String :=
+  "// decodeTime reads an RFC 3339 time as the Lean model does: as time.Time's JSON\n" ++
+  "// decoding reads it, and not before 1970 (a broken rule).\n" ++
+  "func decodeTime(raw jsontext.Value, typ string, v *time.Time) error {\n" ++
+  "\tif raw.Kind() != '\"' {\n\t\treturn fmt.Errorf(\"%s: expected a time, got %s\", typ, raw)\n\t}\n" ++
+  "\tvar t time.Time\n\tif err := t.UnmarshalJSON(raw); err != nil {\n\t\treturn fmt.Errorf(\"%s: %w\", typ, err)\n\t}\n" ++
+  "\tif t.Before(time.Unix(0, 0)) {\n\t\treturn &ValidationError{Type: typ, Rule: \"from 1970\", Value: string(raw)}\n\t}\n" ++
+  "\t*v = t\n\treturn nil\n}\n\n"
+
 /-- `Optional[T]`, the Go form of `LeanGoSpec.Optional`, in the packages that use it. -/
 def optionalType : String :=
   "// Optional is a value whose JSON key may be left out (LeanGoSpec.Optional): Set\n" ++
@@ -366,6 +379,13 @@ def renderTypes (info : ServiceInfo) (src : Name) (pkg : String) (callees : List
     info.ops.any fun op => op.args.any (·.ty.usesOptional) || (op.resp.map (·.usesOptional)).getD false
   if usesOptional then body := body ++ optionalType
   for d in decls do body := body ++ renderDecl info.error d
+  -- Where a type or an operation's argument has a time: the decoders of the
+  -- types and of the HTTP layer's requests (`http_gen.go`) call it.
+  let usesTime := (decls.any fun
+      | .entity _ _ _ fs _ | .struct _ _ _ fs => fs.any (·.ty.usesTime)
+      | _ => false) ||
+    info.ops.any fun op => op.args.any (·.ty.usesTime)
+  if usesTime then body := body ++ timeHelpers
   -- A callee's package, when a type here has a field of one of its types.
   -- Looking at the field types, not the body, so a doc comment mentioning
   -- `payment.` does not add an unused import.

@@ -14,7 +14,7 @@ import (
 // operations and compares every answer. The package must define, in a
 // non-generated _test.go file:
 //
-//	func newTestHandler(config []Stock) Handler
+//	func newTestHandler(t *lgs.Case, config []Stock) Handler
 
 const specHash = "15055331268212519421"
 
@@ -22,14 +22,15 @@ func TestSpec(t *testing.T) {
 	m := lgs.StartModel(t, lgs.ModelPath("INVENTORY_MODEL", "../.lake/build/bin", "inventory-model"), specHash)
 	ctx := t.Context()
 	rapid.Check(t, func(t *rapid.T) {
+		tc := lgs.NewCase(t)
 		refs := lgs.NewRefs(refTables)
 		config, configRaw, ok := lgs.DrawList(t, "config", func(t *rapid.T, label string) (Stock, any, bool) { return drawStock(t, refs, label) })
 		if !ok {
 			t.Skip("the config breaks its rules")
 		}
 		refs.SeenCounts(m.Reset(t, configRaw))
-		h := newTestHandler(config)
-		t.Repeat(map[string]func(*rapid.T){
+		h := newTestHandler(tc, config)
+		actions := map[string]func(*rapid.T){
 			"reserve": func(t *rapid.T) {
 				key, keyRaw, keyOK := drawHoldKey(t, refs, "key")
 				lines, linesRaw, linesOK := lgs.DrawList(t, "lines", func(t *rapid.T, label string) (Line, any, bool) { return drawLine(t, refs, label) })
@@ -82,7 +83,8 @@ func TestSpec(t *testing.T) {
 					refs.SeenIn(got)
 				}
 			},
-		})
+		}
+		t.Repeat(actions)
 	})
 }
 

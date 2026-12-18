@@ -23,13 +23,6 @@ structure ObsSource where
   /-- The argument of `callerEach`, the callee's name for `callee`. -/
   arg : String := ""
 
-partial def readList (e : Expr) : MetaM (List Expr) := do
-  let e ← whnfD e
-  match e.getAppFnArgs with
-  | (``List.cons, #[_, x, xs]) => return x :: (← readList xs)
-  | (``List.nil, _) => return []
-  | _ => throwError "not a list literal: {e}"
-
 def readSources (e : Expr) : MetaM (List ObsSource) := do
   (← readList e).mapM fun p => do
     let p ← whnfD p
@@ -105,7 +98,7 @@ def renderSystemTest (info : ServiceInfo) (sys : SystemInfo) (src : Name) (pkg :
     out := out ++ s!"\t{modelLocal c} := {c.pkg.pkg}test.Start(t)\n"
   out := out ++
     s!"\tsys := lgs.StartModel(t, lgs.ModelPath({goString model.env}, {goString model.bin}, {goString model.exe}), systemSpecHash)\n" ++
-    "\tctx := t.Context()\n\trapid.Check(t, func(t *rapid.T) {\n"
+    "\tctx := t.Context()\n\trapid.Check(t, func(t *rapid.T) {\n\t\ttc := lgs.NewCase(t)\n"
   out := out ++ (if hasIds then "\t\trefs := lgs.NewRefs(refTables)\n" else "\t\trefs := lgs.NewRefs(nil)\n")
   -- The callees' configs first: the rows they create can be referred to by the
   -- caller's operations (an order's lines name the stock's items).
@@ -126,7 +119,7 @@ def renderSystemTest (info : ServiceInfo) (sys : SystemInfo) (src : Name) (pkg :
       "\t\tif !ok {\n\t\t\tt.Skip(\"the config breaks its rules\")\n\t\t}\n"
   | none => pure ()
   let faulty := ", ".intercalate (callees.map fun c => s!"{c.pkg.pkg}test.Faulty({modelLocal c}, net)")
-  out := out ++ s!"\t\th := newTestHandler({configArg}{faulty})\n"
+  out := out ++ s!"\t\th := newTestHandler(tc, {configArg}{faulty})\n"
   -- check: collect Obs as the sources say, and ask the system's model.
   out := out ++ "\t\tcheck := func(t *rapid.T) {\n"
   let mut inits := #[]

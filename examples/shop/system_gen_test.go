@@ -26,12 +26,13 @@ func TestSystem(t *testing.T) {
 	sys := lgs.StartModel(t, lgs.ModelPath("SHOP_MODEL", "../.lake/build/bin", "shop-model"), systemSpecHash)
 	ctx := t.Context()
 	rapid.Check(t, func(t *rapid.T) {
+		tc := lgs.NewCase(t)
 		refs := lgs.NewRefs(refTables)
 		if _, err := paymentModel.Reset(); err != nil {
 			t.Fatal(err)
 		}
 		net := lgs.NewNet(t)
-		h := newTestHandler(paymenttest.Faulty(paymentModel, net))
+		h := newTestHandler(tc, paymenttest.Faulty(paymentModel, net))
 		check := func(t *rapid.T) {
 			obs := Obs{Reservations: []ResView{}}
 			for id := range refs.Count("Examples.Shop.Reservation.Res") {

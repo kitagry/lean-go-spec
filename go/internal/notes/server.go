@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 )
 
@@ -24,6 +25,25 @@ type memory struct {
 	rnd *rand.Rand
 	// muted are the config's tags: their notes never come up in Next.
 	muted []string
+	// now is the server's clock; Next answers perDay notes a day at most.
+	now    func() time.Time
+	perDay int
+	shown  int
+	day    int64
+}
+
+// tokyo is the zone the notes' days are counted in.
+var tokyo = time.FixedZone("JST", 9*3600)
+
+// dayOf is the day t falls in: days begin at 04:00 in Tokyo.
+// Bug "dayAtMidnight": they begin at midnight.
+func (m *memory) dayOf(t time.Time) int64 {
+	start := 4 * time.Hour
+	if m.bug == "dayAtMidnight" {
+		start = 0
+	}
+	local := t.In(tokyo).Add(-start)
+	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC).Unix() / 86400
 }
 
 func (m *memory) newVersion() Echo { return Echo("v-" + strconv.FormatUint(m.rnd.Uint64(), 36)) }
@@ -76,17 +96,48 @@ func (m *memory) Get(_ context.Context, id NoteID) (NoteView, error) {
 func (m *memory) Next(context.Context) (*NoteID, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	now := m.now()
+	day := m.dayOf(now)
+	if day != m.day {
+		m.day, m.shown = day, 0
+	}
+	if m.shown >= m.perDay {
+		return nil, nil
+	}
 	for i := range m.notes {
+		n := &m.notes[i]
+		// Bug "remindStrict": a note comes back only after its time, not at it.
+		due := !n.RemindAt.Set || !n.RemindAt.Val.After(now)
+		if m.bug == "remindStrict" {
+			due = !n.RemindAt.Set || n.RemindAt.Val.Before(now)
+		}
 		// Bug "mutedIgnored": the muted tags are not looked at.
-		if !m.notes[i].Read && (m.bug == "mutedIgnored" || !slices.ContainsFunc(m.notes[i].Tags, func(tag string) bool {
+		muted := m.bug != "mutedIgnored" && slices.ContainsFunc(n.Tags, func(tag string) bool {
 			return slices.Contains(m.muted, tag)
-		})) {
-			m.notes[i].Read = true
-			id := m.notes[i].ID
+		})
+		if !n.Read && due && !muted {
+			n.Read = true
+			m.shown++
+			id := n.ID
 			return &id, nil
 		}
 	}
 	return nil, nil
+}
+
+func (m *memory) Snooze(_ context.Context, id NoteID, minutes Minutes) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if int(id) >= len(m.notes) {
+		return ErrNotFound
+	}
+	n := &m.notes[id]
+	n.RemindAt = Optional[time.Time]{Val: m.now().Add(time.Duration(minutes.Val()) * time.Minute).UTC(), Set: true}
+	// Bug "snoozeForever": a note already read stays read, so it never comes back.
+	if m.bug != "snoozeForever" {
+		n.Read = false
+	}
+	return nil
 }
 
 // newServer serves the notes as a REST API: ids count from 1, a new note is
@@ -96,13 +147,14 @@ func (m *memory) Next(context.Context) (*NoteID, error) {
 // trimmed and not blank, a tag has 2 to 20 runes, no comma and no space, at
 // most ten tags. Every request needs "Authorization: Bearer <key>", else 401.
 // NOTES_BUG plants a bug in it.
-func newServer(key string, rnd *rand.Rand, prefs Prefs) http.Handler {
+func newServer(key string, rnd *rand.Rand, prefs Prefs, now func() time.Time) http.Handler {
 	bug := os.Getenv("NOTES_BUG")
 	var muted []string
 	for _, tag := range prefs.Muted {
 		muted = append(muted, tag.Val())
 	}
-	h := &memory{bug: bug, rnd: rnd, muted: muted}
+	h := &memory{bug: bug, rnd: rnd, muted: muted, now: now, perDay: int(prefs.PerDay.Val())}
+	h.day = h.dayOf(now())
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /notes", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -168,6 +220,9 @@ func newServer(key string, rnd *rand.Rand, prefs Prefs) http.Handler {
 		if v.Title.Set || bug == "titleAlways" {
 			out["title"] = v.Title.Val
 		}
+		if v.RemindAt.Set {
+			out["remindAt"] = v.RemindAt.Val.Format(time.RFC3339)
+		}
 		_ = json.MarshalWrite(w, out)
 	})
 	mux.HandleFunc("POST /notes/next", func(w http.ResponseWriter, r *http.Request) {
@@ -181,6 +236,24 @@ func newServer(key string, rnd *rand.Rand, prefs Prefs) http.Handler {
 			return
 		}
 		_ = json.MarshalWrite(w, uint64(*id)+1)
+	})
+	mux.HandleFunc("POST /notes/{id}/snooze", func(w http.ResponseWriter, r *http.Request) {
+		n, err := strconv.ParseUint(r.PathValue("id"), 10, 32)
+		if err != nil || n == 0 {
+			http.Error(w, "no such note", http.StatusNotFound)
+			return
+		}
+		// Minutes reads a number as the spec does (1e2 is 100) and checks 1 to 1440.
+		var req struct {
+			Minutes *Minutes `json:"minutes"`
+		}
+		if err := json.UnmarshalRead(r.Body, &req); err != nil || req.Minutes == nil {
+			http.Error(w, "minutes: 1 to 1440", http.StatusBadRequest)
+			return
+		}
+		if err := h.Snooze(r.Context(), NoteID(n-1), *req.Minutes); errors.Is(err, ErrNotFound) {
+			http.Error(w, err.Error(), http.StatusNotFound)
+		}
 	})
 	mux.HandleFunc("PUT /notes/{id}", func(w http.ResponseWriter, r *http.Request) {
 		n, err := strconv.ParseUint(r.PathValue("id"), 10, 32)

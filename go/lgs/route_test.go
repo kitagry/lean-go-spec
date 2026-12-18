@@ -90,3 +90,20 @@ func TestHeaderFlags(t *testing.T) {
 		}
 	}
 }
+
+// With -base-url, the clock moves only on a server whose routes have an
+// advance path; without -base-url, always.
+func TestCanAdvance(t *testing.T) {
+	if !CanAdvance("") || !CanAdvance("/clock") {
+		t.Error("without -base-url, the clock moves")
+	}
+	old := *baseURL
+	*baseURL = "http://example.invalid"
+	t.Cleanup(func() { *baseURL = old })
+	if CanAdvance("") {
+		t.Error("-base-url and no advance path: the clock moves")
+	}
+	if !CanAdvance("/clock") {
+		t.Error("-base-url and an advance path: the clock stands still")
+	}
+}

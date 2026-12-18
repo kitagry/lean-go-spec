@@ -23,14 +23,16 @@ func TestServer(t *testing.T) {
 	m := lgs.StartModel(t, lgs.ModelPath("RESERVATION_MODEL", "../.lake/build/bin", "reservation-model"), specHash)
 	ctx := t.Context()
 	rapid.Check(t, func(t *rapid.T) {
+		tc := lgs.NewCase(t)
 		refs := lgs.NewRefs(refTables)
 		config, configRaw, ok := drawCapacity(t, refs, "config")
 		if !ok {
 			t.Skip("the config breaks its rules")
 		}
 		refs.SeenCounts(m.Reset(t, configRaw))
-		h := newHTTPClient(lgs.ServerAt(t, "/reset", configRaw, func() lgs.Server { return newTestServer(lgs.NewCase(t), config) }))
-		t.Repeat(map[string]func(*rapid.T){
+		srv := lgs.ServerAt(t, "/reset", configRaw, func() lgs.Server { return newTestServer(tc, config) })
+		h := newHTTPClient(srv)
+		actions := map[string]func(*rapid.T){
 			"create": func(t *rapid.T) {
 				seats, seatsRaw, seatsOK := drawSeats(t, refs, "seats")
 				op := lgs.Op("create", "seats", seatsRaw)
@@ -68,7 +70,8 @@ func TestServer(t *testing.T) {
 					refs.SeenIn(got)
 				}
 			},
-		})
+		}
+		t.Repeat(actions)
 	})
 }
 
@@ -79,14 +82,16 @@ func TestServer(t *testing.T) {
 func TestServerRequests(t *testing.T) {
 	m := lgs.StartModel(t, lgs.ModelPath("RESERVATION_MODEL", "../.lake/build/bin", "reservation-model"), specHash)
 	rapid.Check(t, func(t *rapid.T) {
+		tc := lgs.NewCase(t)
 		refs := lgs.NewRefs(refTables)
 		config, configRaw, ok := drawCapacity(t, refs, "config")
 		if !ok {
 			t.Skip("the config breaks its rules")
 		}
 		refs.SeenCounts(m.Reset(t, configRaw))
-		rc := lgs.NewRouteClient(lgs.ServerAt(t, "/reset", configRaw, func() lgs.Server { return newTestServer(lgs.NewCase(t), config) }), &routeShape)
-		t.Repeat(map[string]func(*rapid.T){
+		srv := lgs.ServerAt(t, "/reset", configRaw, func() lgs.Server { return newTestServer(tc, config) })
+		rc := lgs.NewRouteClient(srv, &routeShape)
+		actions := map[string]func(*rapid.T){
 			"create": func(t *rapid.T) {
 				_, seatsRaw, _ := drawSeats(t, refs, "seats")
 				c := lgs.RouteCase{Tag: "create", Method: "POST", Path: "/reservations", PathArgs: map[string]any{}, Body: lgs.MutateKnownKeys(t, map[string]any{"seats": seatsRaw}), OK: lgs.Statuses{OK: 201}}
@@ -116,6 +121,7 @@ func TestServerRequests(t *testing.T) {
 					refs.SeenIn(got)
 				}
 			},
-		})
+		}
+		t.Repeat(actions)
 	})
 }

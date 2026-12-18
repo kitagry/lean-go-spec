@@ -14,10 +14,11 @@ import (
 func TestHTTP(t *testing.T) {
 	m := lgs.StartModel(t, lgs.ModelPath("PAYMENT_MODEL", "../.lake/build/bin", "payment-model"), specHash)
 	rapid.Check(t, func(t *rapid.T) {
+		tc := lgs.NewCase(t)
 		refs := lgs.NewRefs(nil)
 		refs.SeenCounts(m.Reset(t, nil))
-		srv := NewHTTPHandler(newTestHandler())
-		t.Repeat(map[string]func(*rapid.T){
+		srv := NewHTTPHandler(newTestHandler(tc))
+		actions := map[string]func(*rapid.T){
 			"charge": func(t *rapid.T) {
 				_, keyRaw, _ := drawKey(t, refs, "key")
 				_, amountRaw, _ := drawAmount(t, refs, "amount")
@@ -33,6 +34,7 @@ func TestHTTP(t *testing.T) {
 				body := lgs.Mutate(t, map[string]any{})
 				lgs.CheckHTTP[[]Entry](t, m, "ledger", body, srv, true)
 			},
-		})
+		}
+		t.Repeat(actions)
 	})
 }

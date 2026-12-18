@@ -14,14 +14,15 @@ import (
 func TestHTTP(t *testing.T) {
 	m := lgs.StartModel(t, lgs.ModelPath("RESERVATION_MODEL", "../.lake/build/bin", "reservation-model"), specHash)
 	rapid.Check(t, func(t *rapid.T) {
+		tc := lgs.NewCase(t)
 		refs := lgs.NewRefs(refTables)
 		config, configRaw, ok := drawCapacity(t, refs, "config")
 		if !ok {
 			t.Skip("the config breaks its rules")
 		}
 		refs.SeenCounts(m.Reset(t, configRaw))
-		srv := NewHTTPHandler(newTestHandler(config))
-		t.Repeat(map[string]func(*rapid.T){
+		srv := NewHTTPHandler(newTestHandler(tc, config))
+		actions := map[string]func(*rapid.T){
 			"create": func(t *rapid.T) {
 				_, seatsRaw, _ := drawSeats(t, refs, "seats")
 				body := lgs.Mutate(t, map[string]any{"seats": seatsRaw})
@@ -51,6 +52,7 @@ func TestHTTP(t *testing.T) {
 					refs.SeenIn(got)
 				}
 			},
-		})
+		}
+		t.Repeat(actions)
 	})
 }

@@ -80,7 +80,7 @@ func Check[E APIError, T any](t *rapid.T, m *Model, op any, got T, err error) {
 		}
 		// A nil and an empty slice are the same answer on the wire (both encode
 		// as []), so a Handler may return either.
-		if diff := cmp.Diff(want, got, allFields, cmpopts.EquateEmpty()); diff != "" {
+		if diff := cmp.Diff(want, got, allFields, timeToSecond, cmpopts.EquateEmpty()); diff != "" {
 			t.Fatalf("%v: answers differ (-model +handler):\n%s", op, diff)
 		}
 	}

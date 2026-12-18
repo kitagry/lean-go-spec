@@ -315,17 +315,19 @@ func (m *Memory) Get(_ context.Context, id BookingID) (BookingView, error) {
 }
 ```
 
-生成されたテストは、ケースごとに `newTestHandler` を呼んで新しい実装を受け取ります。`tickets/handler_test.go` に定義します:
+生成されたテストは、ケースごとに `newTestHandler` を呼んで新しい実装を受け取ります。引数にはそのケース (`*lgs.Case`。時計、乱数、一時ディレクトリを持ちます) が渡されますが、この実装では使いません。`tickets/handler_test.go` に定義します:
 
 ```go
 package tickets
 
-func newTestHandler(c Capacity) Handler { return NewMemory(c) }
+import "github.com/kitagry/lean-go-spec/go/lgs"
+
+func newTestHandler(_ *lgs.Case, c Capacity) Handler { return NewMemory(c) }
 ```
 
 ```
 $ go test ./...
-ok  	example.com/tickets/tickets	0.162s
+ok  	example.com/tickets/tickets	0.186s
 ```
 
 ## 7. バグを見つける
@@ -338,12 +340,12 @@ ok  	example.com/tickets/tickets	0.162s
 
 ```
 $ go test -run TestSpec ./tickets/
---- FAIL: TestSpec (0.02s)
-    spec_gen_test.go:24: [rapid] failed after 0 tests: map[$tag:book seats:2]: model answered 0, handler answered "soldOut"
+--- FAIL: TestSpec (0.08s)
+    spec_gen_test.go:24: [rapid] failed after 2 tests: map[$tag:book seats:2]: model answered 0, handler answered "soldOut"
         ...
-    model.go:141: [rapid] draw config.val: 0x2
-    spec_gen_test.go:32: [rapid] draw action: "book"
-    spec_gen_test.go:71: [rapid] draw seats.val: 0x2
+    model.go:146: [rapid] draw config.val: 0x2
+    spec_gen_test.go:62: [rapid] draw action: "book"
+    spec_gen_test.go:73: [rapid] draw seats.val: 0x2
 ```
 
 反例は最小まで縮められ (shrink)、定員 2 で 2 席を予約する操作 1 つだけになっています。`TestHTTP` も、HTTP 層を通して同じバグを見つけます。先に進む前に `>` に戻してください。
@@ -538,21 +540,21 @@ func (m *Memory) Draw(context.Context) (BookingID, error) {
 
 ```
 $ go test ./...
-ok  	example.com/tickets/tickets	0.203s
+ok  	example.com/tickets/tickets	0.166s
 ```
 
 テストは実装の返り値を 1 つずつ参照モデルに送ります。参照モデルは返り値を仕様と照らし合わせ、その結果に対応する状態に進みます。`!m.won[b.ID]` を書き忘れると、同じ予約が 2 回当選します:
 
 ```
 $ go test -run TestSpec ./tickets/
---- FAIL: TestSpec (0.14s)
-    spec_gen_test.go:24: [rapid] failed after 3 tests: map[$tag:draw]: the spec does not allow the handler's answer {"ok":0}: no answer the spec allows; it allows [{"error":"notFound"}]
+--- FAIL: TestSpec (0.15s)
+    spec_gen_test.go:24: [rapid] failed after 0 tests: map[$tag:draw]: the spec does not allow the handler's answer {"ok":0}: no answer the spec allows; it allows [{"error":"notFound"}]
         ...
-    model.go:141: [rapid] draw config.val: 0x1
-    spec_gen_test.go:32: [rapid] draw action: "book"
-    spec_gen_test.go:79: [rapid] draw seats.val: 0x1
-    spec_gen_test.go:32: [rapid] draw action: "draw"
-    spec_gen_test.go:32: [rapid] draw action: "draw"
+    model.go:146: [rapid] draw config.val: 0x1
+    spec_gen_test.go:70: [rapid] draw action: "book"
+    spec_gen_test.go:81: [rapid] draw seats.val: 0x1
+    spec_gen_test.go:70: [rapid] draw action: "draw"
+    spec_gen_test.go:70: [rapid] draw action: "draw"
 ```
 
 ## 10. 独自のルートを持つサーバーをテストする
@@ -690,9 +692,9 @@ $ go generate ./...
 wrote tickets/http_client_gen_test.go
 wrote tickets/server_gen_test.go
 $ go test -v -run 'TestServer' ./tickets/
---- PASS: TestServer (0.22s)
---- PASS: TestServerRequests (0.27s)
-ok  	example.com/tickets/tickets	0.501s
+--- PASS: TestServer (0.35s)
+--- PASS: TestServerRequests (0.41s)
+ok  	example.com/tickets/tickets	0.761s
 ```
 
 `TestServer` は `TestSpec` と同じ操作を、ルートを通して実行します。`TestServerRequests` は、一部をわざと壊したリクエストを送り、参照モデルがリクエストを拒むかどうかと、サーバーが 400 を返すかどうかが一致することを確かめます。
@@ -701,12 +703,12 @@ ok  	example.com/tickets/tickets	0.501s
 
 ```
 $ go test -run 'TestServer$' ./tickets/
---- FAIL: TestServer (0.09s)
-    server_gen_test.go:25: [rapid] failed after 5 tests: handler returned an error outside the spec: POST /bookings: unexpected status 500: soldOut
+--- FAIL: TestServer (1.00s)
+    server_gen_test.go:25: [rapid] failed after 0 tests: handler returned an error outside the spec: POST /bookings: unexpected status 500: soldOut
         ...
     model.go:146: [rapid] draw config.val: 0x0
-    server_gen_test.go:33: [rapid] draw action: "book"
-    spec_gen_test.go:79: [rapid] draw seats.val: 0x1
+    server_gen_test.go:72: [rapid] draw action: "book"
+    spec_gen_test.go:81: [rapid] draw seats.val: 0x1
 ```
 
 `go test -run TestServer ./tickets/ -args -base-url=http://host:port` とすると、すでに起動しているサーバー (実装言語は問いません) をテストします。その場合、ルートに `reset` のパスが必要です ([リファレンス](../reference.md#an-existing-http-api) を参照してください)。認証情報は `-header 'Authorization: Bearer $TOKEN'` で渡せます。

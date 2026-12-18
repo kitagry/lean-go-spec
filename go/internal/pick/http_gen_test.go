@@ -14,10 +14,11 @@ import (
 func TestHTTP(t *testing.T) {
 	m := lgs.StartModel(t, lgs.ModelPath("PICK_MODEL", "../../../lean/.lake/build/bin", "pick-model"), specHash)
 	rapid.Check(t, func(t *rapid.T) {
+		tc := lgs.NewCase(t)
 		refs := lgs.NewRefs(refTables)
 		refs.SeenCounts(m.Reset(t, nil))
-		srv := NewHTTPHandler(newTestHandler())
-		t.Repeat(map[string]func(*rapid.T){
+		srv := NewHTTPHandler(newTestHandler(tc))
+		actions := map[string]func(*rapid.T){
 			"add": func(t *rapid.T) {
 				_, hiddenRaw, _ := lgs.Value(rapid.Bool().Draw(t, "hidden"))
 				body := lgs.Mutate(t, map[string]any{"hidden": hiddenRaw})
@@ -38,6 +39,7 @@ func TestHTTP(t *testing.T) {
 					refs.SeenIn(got)
 				}
 			},
-		})
+		}
+		t.Repeat(actions)
 	})
 }

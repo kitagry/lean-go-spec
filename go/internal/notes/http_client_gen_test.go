@@ -27,7 +27,7 @@ var routeShape = lgs.RouteShape{
 	IDTypes:      []reflect.Type{reflect.TypeFor[NoteID]()},
 	IgnoreKeys:   []string{"self"},
 	NullAsAbsent: true,
-	OptionalKeys: []string{"title", "tags"},
+	OptionalKeys: []string{"title", "remindAt", "tags"},
 }
 
 func routePathArg(v any) string {
@@ -58,4 +58,8 @@ func (x *routeHandler) Next(ctx context.Context) (*NoteID, error) {
 
 func (x *routeHandler) Edit(ctx context.Context, id NoteID, text Text, version Echo) error {
 	return lgs.CallRoute[Err](ctx, x.rc, "PUT", "/notes/"+routePathArg(id), map[string]any{"text": text, "version": version}, lgs.Statuses{OK: 200}, nil)
+}
+
+func (x *routeHandler) Snooze(ctx context.Context, id NoteID, minutes Minutes) error {
+	return lgs.CallRoute[Err](ctx, x.rc, "POST", "/notes/"+routePathArg(id)+"/snooze", map[string]any{"minutes": minutes}, lgs.Statuses{OK: 200}, nil)
 }

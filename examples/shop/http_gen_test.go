@@ -17,13 +17,14 @@ func TestHTTP(t *testing.T) {
 	paymentModel := paymenttest.Start(t)
 	m := lgs.StartModel(t, lgs.ModelPath("SHOP_CALLER_MODEL", "../.lake/build/bin", "shop-caller-model"), systemSpecHash)
 	rapid.Check(t, func(t *rapid.T) {
+		tc := lgs.NewCase(t)
 		refs := lgs.NewRefs(refTables)
 		if _, err := paymentModel.Reset(); err != nil {
 			t.Fatal(err)
 		}
 		refs.SeenCounts(m.Reset(t, nil))
-		srv := NewHTTPHandler(newTestHandler(paymentModel))
-		t.Repeat(map[string]func(*rapid.T){
+		srv := NewHTTPHandler(newTestHandler(tc, paymentModel))
+		actions := map[string]func(*rapid.T){
 			"create": func(t *rapid.T) {
 				_, amountRaw, _ := drawpaymentAmount(t, refs, "amount")
 				body := lgs.Mutate(t, map[string]any{"amount": amountRaw})
@@ -53,6 +54,7 @@ func TestHTTP(t *testing.T) {
 					refs.SeenIn(got)
 				}
 			},
-		})
+		}
+		t.Repeat(actions)
 	})
 }

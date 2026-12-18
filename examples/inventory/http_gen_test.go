@@ -14,14 +14,15 @@ import (
 func TestHTTP(t *testing.T) {
 	m := lgs.StartModel(t, lgs.ModelPath("INVENTORY_MODEL", "../.lake/build/bin", "inventory-model"), specHash)
 	rapid.Check(t, func(t *rapid.T) {
+		tc := lgs.NewCase(t)
 		refs := lgs.NewRefs(refTables)
 		config, configRaw, ok := lgs.DrawList(t, "config", func(t *rapid.T, label string) (Stock, any, bool) { return drawStock(t, refs, label) })
 		if !ok {
 			t.Skip("the config breaks its rules")
 		}
 		refs.SeenCounts(m.Reset(t, configRaw))
-		srv := NewHTTPHandler(newTestHandler(config))
-		t.Repeat(map[string]func(*rapid.T){
+		srv := NewHTTPHandler(newTestHandler(tc, config))
+		actions := map[string]func(*rapid.T){
 			"reserve": func(t *rapid.T) {
 				_, keyRaw, _ := drawHoldKey(t, refs, "key")
 				_, linesRaw, _ := lgs.DrawList(t, "lines", func(t *rapid.T, label string) (Line, any, bool) { return drawLine(t, refs, label) })
@@ -56,6 +57,7 @@ func TestHTTP(t *testing.T) {
 					refs.SeenIn(got)
 				}
 			},
-		})
+		}
+		t.Repeat(actions)
 	})
 }

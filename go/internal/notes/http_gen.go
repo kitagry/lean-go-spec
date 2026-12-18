@@ -47,6 +47,13 @@ func NewHTTPHandler(h Handler) http.Handler {
 		}
 		httpReply(w, nil, h.Edit(r.Context(), req.Id, req.Text, req.Version))
 	})
+	mux.HandleFunc("POST /snooze", func(w http.ResponseWriter, r *http.Request) {
+		var req snoozeRequest
+		if !httpDecode(w, r, &req) {
+			return
+		}
+		httpReply(w, nil, h.Snooze(r.Context(), req.Id, req.Minutes))
+	})
 	return mux
 }
 
@@ -169,6 +176,40 @@ func (x *editRequest) UnmarshalJSON(b []byte) error {
 			return err
 		}
 		if err := decodeNotNull(raw, "editRequest.version", &v.Version); err != nil {
+			return err
+		}
+	}
+	*x = v
+	return nil
+}
+
+// snoozeRequest is the body of POST /snooze.
+type snoozeRequest struct {
+	Id      NoteID  `json:"id"`
+	Minutes Minutes `json:"minutes"`
+}
+
+func (x *snoozeRequest) UnmarshalJSON(b []byte) error {
+	m, err := decodeObject(b, "snoozeRequest", "id", "minutes")
+	if err != nil {
+		return err
+	}
+	var v snoozeRequest
+	{
+		raw, err := decodeKey(m, "snoozeRequest", "id")
+		if err != nil {
+			return err
+		}
+		if err := decodeNotNull(raw, "snoozeRequest.id", &v.Id); err != nil {
+			return err
+		}
+	}
+	{
+		raw, err := decodeKey(m, "snoozeRequest", "minutes")
+		if err != nil {
+			return err
+		}
+		if err := decodeNotNull(raw, "snoozeRequest.minutes", &v.Minutes); err != nil {
 			return err
 		}
 	}

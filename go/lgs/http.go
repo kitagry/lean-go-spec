@@ -265,7 +265,7 @@ func checkHTTP[T any](t *rapid.T, m *Model, tag string, body any, srv http.Handl
 	if err := json.Unmarshal(got.OK, &g); err != nil {
 		fail("decode the answer: " + err.Error())
 	}
-	if diff := cmp.Diff(w, g, allFields, cmpopts.EquateEmpty()); diff != "" {
+	if diff := cmp.Diff(w, g, allFields, timeToSecond, cmpopts.EquateEmpty()); diff != "" {
 		fail("answers differ (-model +HTTP):\n" + diff)
 	}
 	return g, true
