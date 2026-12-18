@@ -225,7 +225,7 @@ go 1.27
 
 生成されたテストは、ライブラリ `github.com/kitagry/lean-go-spec/go` と、property-based testing のライブラリ [rapid](https://github.com/flyingmutant/rapid) を使います。生成のあとに `go mod tidy` を実行すると、両方が追加されます。(ローカルに clone したものを使う場合は、`require github.com/kitagry/lean-go-spec/go v0.0.0` と `replace github.com/kitagry/lean-go-spec/go => ../lean-go-spec/go` を追加します。)
 
-`tickets/gen.go`:
+`tickets/gen.go` (`cd ..` で、1 つ上の lake のパッケージに移ります):
 
 ```go
 // Package tickets is generated from Tickets.lean.
@@ -715,4 +715,5 @@ $ go test -run 'TestServer$' ./tickets/
 
 - 他のサービスを呼び出すサービスの例: `examples/shop` (決済サービスを呼び出す予約サービス) と `examples/store` (在庫と決済を呼び出す注文サービス)。`CallingService` と `System` は [リファレンス](../reference.md#systems) で説明しています。
 - 結果を列挙できない仕様の例: `examples/search` (検索結果の並び順を実装に任せる検索 API) は、実装の返り値を手書きの判定 (`checkWith`) で確かめ、その判定が仕様と一致することを証明しています。出典: https://www.m3tech.blog/entry/lean-api-verification
+- 動いている既存の API (データベース、認証、CI) に当てる方法は [Testing an existing service](../existing-service.md) (英語) にあります。
 - DSL の規則と codegen のオプションは [リファレンス](../reference.md) にあります。

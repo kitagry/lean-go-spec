@@ -18,7 +18,10 @@ The check is computed in one of three ways:
 The library proves the first two against `Allowed` once and for all:
 `checkBuiltin_sound` (an answer the check accepts is allowed) needs nothing, and
 `checkBuiltin_complete` (no allowed answer is rejected) needs one fact about the
-spec, that the candidates cover every allowed outcome. A check written by hand
+spec, that the candidates cover every allowed outcome (`CandidatesCover`), or,
+for choices that cannot be listed, that every allowed outcome is a candidate's
+or an answer `reveal` reads its choice from (`RevealCovers`,
+`checkBuiltin_complete_of_reveal`). A check written by hand
 comes with its own `check_iff`, if its author proves one. Proofs are optional:
 `#check_spec` says which services have one.
 -/
@@ -111,32 +114,82 @@ theorem checkBuiltin_sound (svc : Service) (s : svc.State) (op : svc.Op)
     obtain ⟨o, ho, hs⟩ := tryChoice_some hc
     exact ⟨c, o, ho, hs⟩
 
-/-- No answer the spec allows is rejected by the library's check, if the
-candidates cover every allowed outcome. -/
-theorem checkBuiltin_complete (svc : Service) (hcov : svc.CandidatesCover) (s : svc.State)
+/-- Each allowed outcome is reached by a candidate, or is an answer that reads
+its choice back: `reveal` reads it from the answer (and from any answer
+`answerEq` takes for it). What `checkBuiltin_complete_of_reveal` needs, for
+choices that cannot be listed (a time, a version the server makes) but that an
+answer shows; the other operations' choices are listed as before. -/
+def RevealCovers (svc : Service) : Prop :=
+  match svc.stepWith with
+  | none => True
+  | some f => ∀ s op c o, f s op c = some o →
+      (∃ c' ∈ svc.candidates s op, f s op c' = some o) ∨
+      match o with
+      | .ok (_, r) => ∀ r', svc.answerEq op r r' = true → svc.reveal op r' = some c
+      | .error _ => False
+
+/-- Candidates that cover every allowed outcome cover it with or without `reveal`. -/
+theorem CandidatesCover.revealCovers {svc : Service} (hcov : svc.CandidatesCover) :
+    svc.RevealCovers := by
+  unfold CandidatesCover at hcov
+  unfold RevealCovers
+  split
+  · trivial
+  · rename_i f hw
+    simp only [hw] at hcov
+    exact fun s op c o ho => .inl (hcov s op c o ho)
+
+/-- No answer the spec allows is rejected by the library's check, if each
+allowed outcome is a candidate's or reads its choice back (`RevealCovers`). -/
+theorem checkBuiltin_complete_of_reveal (svc : Service) (hcov : svc.RevealCovers) (s : svc.State)
     (op : svc.Op) (out : Except svc.Error (svc.Resp op)) (s' : svc.State)
     (h : svc.Allowed s op out s') : (svc.checkBuiltin s op out).isSome := by
   unfold checkBuiltin
   unfold Allowed at h
-  unfold CandidatesCover at hcov
+  unfold RevealCovers at hcov
   split
   · rename_i hw; simp only [hw] at h; simp [h]
   · rename_i f hw
     simp only [hw] at h hcov
     obtain ⟨c, o, ho, hs⟩ := h
-    obtain ⟨c', hmem, ho'⟩ := hcov s op c o ho
-    have hc' : svc.tryChoice f s op out c' = some s' := by
-      simp [tryChoice, ho', hs]
-    have hfind : ((svc.candidates s op).findSome? (svc.tryChoice f s op out)).isSome := by
-      simp only [List.isSome_findSome?, List.any_eq_true]
-      exact ⟨c', hmem, by simp [hc']⟩
-    split
-    · simp
-    · exact hfind
+    rcases hcov s op c o ho with ⟨c', hmem, hc'⟩ | hrev
+    · -- A candidate gives the same outcome.
+      have htry : svc.tryChoice f s op out c' = some s' := by
+        simp [tryChoice, hc', hs]
+      have hfind : ((svc.candidates s op).findSome? (svc.tryChoice f s op out)).isSome := by
+        simp only [List.isSome_findSome?, List.any_eq_true]
+        exact ⟨c', hmem, by simp [htry]⟩
+      split
+      · simp
+      · exact hfind
+    · -- The answer reads its choice back.
+      cases o with
+      | ok p =>
+        obtain ⟨t, r⟩ := p
+        cases out with
+        | ok r' =>
+          simp only [outcomeState] at hs
+          split at hs
+          · rename_i heq
+            have hr : svc.reveal op r' = some c := hrev r' heq
+            have hreveal : svc.revealed f s op (.ok r') = some s' := by
+              simp only [revealed, hr, Option.bind_some, tryChoice, ho, outcomeState, heq, ↓reduceIte]
+              exact hs
+            simp [hreveal]
+          · simp at hs
+        | error e => simp [outcomeState] at hs
+      | error e => exact hrev.elim
 
-/-- The library's check agrees with the spec: it accepts exactly the allowed
-answers, when the candidates cover every allowed outcome. -/
-theorem checkBuiltin_iff (svc : Service) (hcov : svc.CandidatesCover) (s : svc.State)
+/-- No answer the spec allows is rejected by the library's check, if the
+candidates cover every allowed outcome. -/
+theorem checkBuiltin_complete (svc : Service) (hcov : svc.CandidatesCover) (s : svc.State)
+    (op : svc.Op) (out : Except svc.Error (svc.Resp op)) (s' : svc.State)
+    (h : svc.Allowed s op out s') : (svc.checkBuiltin s op out).isSome :=
+  svc.checkBuiltin_complete_of_reveal hcov.revealCovers s op out s' h
+
+/-- The library's check agrees with the spec when the answers read their choice
+back (`RevealCovers`): `checkBuiltin_iff` for choices that cannot be listed. -/
+theorem checkBuiltin_iff_of_reveal (svc : Service) (hcov : svc.RevealCovers) (s : svc.State)
     (op : svc.Op) (out : Except svc.Error (svc.Resp op)) :
     (svc.checkBuiltin s op out).isSome ↔ ∃ s', svc.Allowed s op out s' := by
   constructor
@@ -144,7 +197,14 @@ theorem checkBuiltin_iff (svc : Service) (hcov : svc.CandidatesCover) (s : svc.S
     obtain ⟨s', hs⟩ := Option.isSome_iff_exists.mp h
     exact ⟨s', svc.checkBuiltin_sound s op out s' hs⟩
   · rintro ⟨s', h⟩
-    exact svc.checkBuiltin_complete hcov s op out s' h
+    exact svc.checkBuiltin_complete_of_reveal hcov s op out s' h
+
+/-- The library's check agrees with the spec: it accepts exactly the allowed
+answers, when the candidates cover every allowed outcome. -/
+theorem checkBuiltin_iff (svc : Service) (hcov : svc.CandidatesCover) (s : svc.State)
+    (op : svc.Op) (out : Except svc.Error (svc.Resp op)) :
+    (svc.checkBuiltin s op out).isSome ↔ ∃ s', svc.Allowed s op out s' :=
+  svc.checkBuiltin_iff_of_reveal hcov.revealCovers s op out
 
 end Service
 

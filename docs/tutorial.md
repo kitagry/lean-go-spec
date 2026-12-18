@@ -255,7 +255,7 @@ library; `go mod tidy`, after generating, adds both. (With a local clone, add
 `require github.com/kitagry/lean-go-spec/go v0.0.0` and
 `replace github.com/kitagry/lean-go-spec/go => ../lean-go-spec/go`.)
 
-`tickets/gen.go`:
+`tickets/gen.go` (its `cd ..` goes up to the lake package, one directory above):
 
 ```go
 // Package tickets is generated from Tickets.lean.
@@ -791,4 +791,6 @@ the [reference](reference.md#an-existing-http-api)).
   may rank its hits in any order) checks an answer by hand (`checkWith`) and
   proves the check agrees with the spec, after
   https://www.m3tech.blog/entry/lean-api-verification.
+- [Testing an existing service](existing-service.md): a running API, its
+  database, credentials and CI.
 - The [reference](reference.md) has the DSL rules and the codegen's options.

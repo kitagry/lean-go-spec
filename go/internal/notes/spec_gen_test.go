@@ -9,7 +9,7 @@ import (
 	"pgregory.net/rapid"
 )
 
-const specHash = "297790868901678699"
+const specHash = "16365961090954392466"
 
 func drawText(t *rapid.T, refs *lgs.Refs, label string) (Text, any, bool) {
 	val := refs.DrawString(t, label+".val", 200)

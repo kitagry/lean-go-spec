@@ -62,7 +62,7 @@ structure NoteView where
   tags : List String
   read : Bool
   version : Echo
-  deriving Api
+  deriving Api, DecidableEq
 
 inductive Op where
   | add (text : Text) (title : Optional String) (tags : Optional Tags)
@@ -78,6 +78,8 @@ abbrev Op.Resp : Op → Type
   | .get _ => NoteView
   | .next => Option (Ref Note)
   | .edit .. => Unit
+
+instance (op : Op) : DecidableEq op.Resp := by cases op <;> exact inferInstance
 
 /-- `get` shows the note's version, which the server makes: the choice is it. -/
 abbrev Op.Choice : Op → Type
@@ -155,6 +157,54 @@ def service : Service where
   reveal
     | .get _, view => some view.version
     | _, _ => none
+  answerEq _ a b := decide (a = b)
+
+/-- A version `get` shows is its choice. -/
+theorem showVersion_version {s : State} {id : Ref Note} {n : Note} {c : Echo} {t : State}
+    {v : NoteView} (h : showVersion s id n c = some (t, v)) : v.version = c := by
+  unfold showVersion at h
+  split at h
+  · split at h
+    · cases h; rfl
+    · cases h
+  · split at h
+    · cases h
+    · cases h; rfl
+
+/-- `get`'s version cannot be listed (the server makes it), but the answer
+shows it; the other operations' one choice is listed. -/
+theorem revealCovers : service.RevealCovers := by
+  unfold Service.RevealCovers
+  simp only [service]
+  intro s op c o h
+  cases op with
+  | get id =>
+    simp only [stepWith] at h
+    split at h
+    · -- Not found: whatever the choice, as the candidate's.
+      left
+      refine ⟨nextVersion s id, List.mem_singleton.mpr rfl, ?_⟩
+      simp only [stepWith, *]
+    · rename_i n _
+      right
+      cases hv : showVersion s id n c with
+      | none => simp [hv] at h
+      | some p =>
+        obtain ⟨t, v⟩ := p
+        simp only [hv, Option.map_some, Option.some.injEq] at h
+        subst h
+        intro r' heq
+        have : v = r' := of_decide_eq_true heq
+        subst this
+        exact congrArg some (showVersion_version hv)
+  | add text title tags => cases c; exact .inl ⟨(), List.mem_singleton.mpr rfl, h⟩
+  | next => cases c; exact .inl ⟨(), List.mem_singleton.mpr rfl, h⟩
+  | edit id text version => cases c; exact .inl ⟨(), List.mem_singleton.mpr rfl, h⟩
+
+@[check_iff] theorem check_iff (s : service.State) (op : service.Op)
+    (out : Except service.Error (service.Resp op)) :
+    (service.checkBuiltin s op out).isSome ↔ ∃ s', service.Allowed s op out s' :=
+  Service.checkBuiltin_iff_of_reveal service revealCovers s op out
 
 @[api_routes]
 def routes : Routes where

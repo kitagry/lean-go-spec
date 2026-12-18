@@ -321,7 +321,9 @@ Not supported:
 
 - Asynchronous calls between services (queues). Calls are request and reply.
 - Models of a database, of time or of concurrency. The state is a Lean value.
-- HTTP routes other than `POST /<operation>` with a JSON body.
+- A generated HTTP layer (`NewHTTPHandler`) with routes other than
+  `POST /<operation>`. A server with routes of its own is tested through them
+  ([Testing an existing service](docs/existing-service.md)).
 - Restarting a service in the Go tests (the hunt in Lean does restart it).
 - JSON objects with a key twice (Lean keeps the last one, Go rejects them).
 
@@ -329,6 +331,8 @@ Not supported:
 
 - [Tutorial](docs/tutorial.md): a service from an empty directory
   ([日本語版](docs/ja/tutorial.md)).
+- [Testing an existing service](docs/existing-service.md): a running API, its
+  database, credentials and CI.
 - [Reference](docs/reference.md): the DSL rules, the types in Go, JSON, the hunt,
   the codegen, systems of services, HTTP.
 - [Contributing](CONTRIBUTING.md): the repository layout, building and testing.

@@ -46,4 +46,8 @@ def neverEdited (s : Notes.State) : Bool :=
    "{\"error\":\"conflict\"}",
    "{\"ok\":{\"id\":0,\"read\":false,\"tags\":[],\"text\":\"b\",\"version\":\"v1\"}}"]
 
+/-- info: Notes.service: checked by the library (reveal, then the candidates); proved by [Notes.check_iff] -/
+#guard_msgs in
+#check_spec Notes.service
+
 end EchoTest

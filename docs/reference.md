@@ -1,9 +1,11 @@
 # Reference
 
 The DSL, the hole hunt, the reference model, the codegen and the generated Go
-code. The [tutorial](tutorial.md) walks through a first service.
+code. The [tutorial](tutorial.md) walks through a first service;
+[Testing an existing service](existing-service.md) fits it to a running API.
 
 - [A service](#a-service)
+- [Answers the spec does not fix](#answers-the-spec-does-not-fix)
 - [Rules](#rules)
 - [Types in Go](#types-in-go)
 - [JSON](#json)
@@ -40,8 +42,121 @@ Go.
 A structure with `Prop` fields is an **entity**: its data fields are checked
 against its rules when decoded, on both sides, and in Go only `New<Entity>`
 makes one. A rule may use `≤ < = ≠ ∧ ∨ ¬`, number literals, constants defined
-as numbers (they become Go constants), `String.length` and `List.length`; the
-codegen rejects any other rule and names the field.
+as numbers (they become Go constants), `String.length`, `List.length`,
+`Str.trim` and `Str.NoneOf` (see [Types in Go](#types-in-go)); the codegen
+rejects any other rule and names the field.
+
+With `open LeanGoSpec`, write the type of an invariant as `LeanGoSpec.Inv State`:
+Lean's core has an `Inv` too, and the short name is ambiguous. `inv "name" f`
+needs no type.
+
+## Answers the spec does not fix
+
+Some answers are the implementation's to choose: which of the due items comes
+next, a time after now, the order of search hits, a version the server makes.
+The tests cannot compare them with one expected answer. The spec says which
+answers it allows instead, and the tests check the implementation's answer
+against that.
+
+| Field of `Service` | Meaning |
+|---|---|
+| `Choice : Op → Type` | What each operation chooses (`Unit` for none: the default) |
+| `stepWith : Option (State → (op : Op) → Choice op → Option (Except Error (State × Resp op)))` | `some f`: the outcome of each choice, or `none` for a choice the spec does not allow |
+| `candidates : State → (op : Op) → List (Choice op)` | Choices to try in a state: the hunt draws among them, and the check tries them |
+| `reveal : (op : Op) → Resp op → Option (Choice op)` | The choice an answer shows (the item it names, the time it gives), tried first |
+| `answerEq`, `errorEq` | When an answer is the one an outcome gives. Default: equal JSON |
+| `checkWith` | A check written by hand, for choices that can neither be listed nor read from the answer (a ranking): the state the answer leads to, or `none` |
+
+`step` stays: it is the spec's own answer (one of the allowed ones), which the
+reference model gives when run as a `Handler` (`<pkg>test.Model`) and the hunt
+uses for an operation whose candidates are empty. Either can be written from
+the other: `stepWith` from `step` for the operations without a choice (`|
+.add x, () => some (step s (.add x))`, as the tutorial does), and `step` from
+`stepWith` with one choice picked for the operations with one (as
+`lean/LeanGoSpecTest/Pick.lean` does).
+
+The hunt shows a counterexample's choices as `[choice ...]`; an operation
+without a choice shows `[choice null]` (its `()`).
+
+A server that picks at random (an item, a token) makes a Go failure hard to
+shrink and to replay: the next run picks otherwise. Seed its randomness in
+`newTestServer` (or `newTestHandler`) from the case, so a failing case can be
+run again.
+
+```lean
+abbrev Op.Choice : Op → Type
+  | .next => Ref Item          -- next shows any item that can be shown
+  | _ => Unit
+
+def stepWith (s : State) : (op : Op) → op.Choice → Option (Except Err (State × op.Resp))
+  | .next, id => if showable s id then some (.ok (show s id, id)) else none
+  | .add hidden, () => some (step s (.add hidden))
+  ...
+
+  Choice := Op.Choice
+  stepWith := some stepWith
+  candidates s | .next => ids s | _ => [()]
+  reveal | .next, id => some id | _, _ => none
+```
+
+The three ways an answer is checked. `Service.check` runs `checkWith` when the
+spec has one, and none of the others; without it, it reads the choice with
+`reveal`, then tries the candidates:
+
+| The choice | How | Example |
+|---|---|---|
+| Written in the answer | `reveal` reads it, `stepWith` says if it is allowed | the item `next` shows; a time after now; a version (`Echo`, see [Values the server makes](#values-the-server-makes)) |
+| One of a few | `candidates` lists them, each is tried | an error a choice gives |
+| Neither | `checkWith` | the order of search hits (`examples/search`) |
+
+The Go tests of a service with choices or a `checkWith` send the
+implementation's answer to the model (`$observe`), which checks it, moves to
+the state it leads to, and reports the invariants that state breaks.
+
+**Proving the check.** `Allowed s op out s'` is what the spec allows; the
+library's check (`checkBuiltin`) is proved to accept exactly that, given one
+fact about the spec (all of this comes with `import LeanGoSpec`). Mark your
+theorem `@[check_iff]`, and `#check_spec svc`
+names it (the codegen warns while a service with choices has none):
+
+| The fact | The theorem |
+|---|---|
+| `CandidatesCover`: every allowed outcome is a candidate's | `Service.checkBuiltin_iff` |
+| `RevealCovers`: every allowed outcome is a candidate's, or an answer whose choice `reveal` reads back | `Service.checkBuiltin_iff_of_reveal` |
+
+For a choice the server makes (a version), the candidates cannot list it, but
+the answer shows it. `RevealCovers` says, for every choice `c` the spec allows
+and the outcome `o` it gives (`f s op c = some o`): a candidate gives `o` too,
+or `o` is an answer `r` and every answer `answerEq` takes for `r` shows `c`:
+
+```lean
+def RevealCovers (svc : Service) : Prop :=
+  match svc.stepWith with
+  | none => True
+  | some f => ∀ s op c o, f s op c = some o →
+      (∃ c' ∈ svc.candidates s op, f s op c' = some o) ∨
+      match o with
+      | .ok (_, r) => ∀ r', svc.answerEq op r r' = true → svc.reveal op r' = some c
+      | .error _ => False
+```
+
+With `answerEq _ a b := decide (a = b)` (it needs `instance (op : Op) :
+DecidableEq op.Resp := by cases op <;> exact inferInstance`, and `deriving DecidableEq` on
+the answers' types), `r'` is `r`, and the proof is a case per operation: the
+operation with a reveal shows `c` in its answer; the others have one choice,
+`()`, their only candidate. `lean/LeanGoSpecTest/Notes.lean` proves it
+(`revealCovers`) and states the theorem:
+
+```lean
+@[check_iff] theorem check_iff (s : service.State) (op : service.Op)
+    (out : Except service.Error (service.Resp op)) :
+    (service.checkBuiltin s op out).isSome ↔ ∃ s', service.Allowed s op out s' :=
+  Service.checkBuiltin_iff_of_reveal service revealCovers s op out
+```
+
+A check written by hand (`checkWith`) states and proves its own `check_iff`
+(`examples/search/Search.lean`). Proofs are optional: an unproved check still
+runs.
 
 ## Rules
 
@@ -301,8 +416,33 @@ wire) that the spec learns from an answer:
   `reveal` reads it from the answer; `stepWith` says which values are allowed
   (any the row has not had, say) and keeps the value in the state;
 - an argument of type `Echo` is compared with what the state keeps;
-- `candidates` names a value the spec makes up (`v0`, `v1`, ...) for the hunt,
-  whose `Echo` arguments are drawn from `v0`, `v1`, `v2` and `""`.
+- `candidates` names the value a row gets next. Name it `v0`, `v1`, ...
+  (`⟨s!"v{n}"⟩`, `n` counting the values answers have shown): the hunt draws
+  `Echo` arguments from `v0`, `v1`, `v2` and `""` only, so a value named
+  otherwise, or past `v2`, is never sent back, and the hunt silently misses
+  what follows.
+
+```lean
+structure Job where
+  token : Option Echo := none     -- the current one, once an answer showed it
+  used : List Echo := []          -- every one it had: a new one is none of them
+structure State where
+  jobs : Table Job
+  issued : Nat := 0               -- values shown so far, to name the next one
+
+-- take shows token c: allowed if the job's current one, or, when no answer
+-- showed it yet, any it has not had; the state keeps it.
+  | .take id, c => ...
+      match j.token with
+      | some t => if c = t then some (.ok (s, ⟨id, c⟩)) else none
+      | none => if j.used.contains c then none else
+          some (.ok ({ s with jobs := s.jobs.set id { j with token := some c, used := c :: j.used },
+                              issued := s.issued + 1 }, ⟨id, c⟩))
+
+  candidates s | .take id => [match (s.jobs.find id).bind (·.token) with
+                               | some t => t | none => ⟨s!"v{s.issued}"⟩] | ...
+  reveal | .take _, lease => some lease.token | _, _ => none
+```
 
 The Go tests draw an `Echo` argument, seven times in eight, from the values
 answers showed in the same case, else a string none showed (a stale or made-up
@@ -329,24 +469,30 @@ def routes : Routes where
   reset := some "/reset"               -- for -base-url
 ```
 
-A route of an `Option` answer may declare `empty := some 204`: that status,
-with no body, answers `none`.
+| `Route` field | Meaning |
+|---|---|
+| `op` | The operation's constructor name |
+| `method` | `.get`, `.post` (default), `.put`, `.patch`, `.delete` |
+| `path` | `{arg}` stands for the argument `arg`; the others are the JSON body (a `GET` or a `DELETE` takes none) |
+| `ok` | The status of a success (200). Its body is the answer's value as in [JSON](#json) (not wrapped in `{"ok": ...}`); for a `Unit` answer, empty or `null` |
+| `empty` | For an `Option` answer: the status, with no body, that answers `none` (`some 204`) |
 
-Two more settings fit the server's JSON to the spec's:
+| `Routes` field | Meaning |
+|---|---|
+| `service` | The service |
+| `routes` | One `Route` per operation |
+| `errors` | The status of each error of the spec, by constructor name; one error per status |
+| `idBase` | The server's ids count from this (1 for database rows; 0) |
+| `renames` | JSON keys named otherwise on the wire: (the spec's, the server's) |
+| `lenient` | The server ignores unknown keys: broken requests do not add any (false) |
+| `ignoreKeys` | Keys of the server's answers the spec does not have (a link, a field that never varies), dropped at any depth |
+| `nullAsAbsent` | The server reads a `null` as a key that is not there (as Go's `encoding/json` does with a pointer), and may answer one so: a `null` under the key of an `Optional` is absent, on both sides; an `Option`'s `null` still means `none` (keys are told apart by name, so one name should not be an `Optional` in one place and an `Option` in another) (false) |
+| `reset` | A path that puts the server back to the start, for `-base-url` (none) |
+| `alsoHandler` | Also generate `TestSpec` and `TestHTTP` on the package's `newTestHandler` (false) |
 
-- `ignoreKeys := ["self"]`: keys of its answers the spec does not have (a link,
-  a field that never varies), dropped at any depth before an answer is read.
-- `nullAsAbsent := true`: the server reads a `null` as a key that is not there
-  (as Go's `encoding/json` does with a pointer), and may answer one so. The
-  tests then read a `null` under the key of an `Optional` as absent, on both
-  sides; an `Option`'s `null` still means `none` (keys are told apart by name,
-  so one name should not be an `Optional` in one place and an `Option` in another).
-
-`{arg}` in a path is that argument; the others are the JSON body (a `GET` or a
-`DELETE` takes none). A success answers `ok` (200 by default) with the answer as
-its body; each error of the spec has its own status. You write, in a `_test.go`
-file, a function that starts a fresh server for each case and returns its URL
-and the headers every request needs (credentials):
+You write, in a `_test.go` file, a function that starts a fresh server for
+each case and returns its URL and the headers every request needs
+(credentials):
 
 ```go
 func newTestServer(t *lgs.Case, config Capacity) lgs.Server {
@@ -356,6 +502,7 @@ func newTestServer(t *lgs.Case, config Capacity) lgs.Server {
 }
 ```
 
+For a service without a config, `func newTestServer(t *lgs.Case) lgs.Server`.
 `lgs.Case` is the case's `rapid.T`, with `TempDir` (removed when the case ends).
 
 With routes, the tests drive the server only: there is no `TestSpec`,
@@ -411,7 +558,7 @@ The names a rename touches, all of them:
 | The Lean library | the `LeanGoSpec` directory and module names, `import LeanGoSpec...` in specs |
 | The codegen command | `examples/gen.sh`, `go/internal/fixture/gen.go`, `go/internal/pick/gen.go`, `go/internal/notes/gen.go`, the doc comment of `lean/LeanGoSpecGen.lean` |
 | Generated Go files (`*_gen.go`, `*_gen_test.go`) | none to edit: `go generate` rewrites them from `Names.lean` |
-| Documents | `README.md`, `CONTRIBUTING.md`, `docs/tutorial.md`, `docs/ja/tutorial.md`, this file. `docs/notes-ja/` is a record and keeps the old names |
+| Documents | `README.md`, `CONTRIBUTING.md`, `docs/tutorial.md`, `docs/ja/tutorial.md`, `docs/existing-service.md`, this file. `docs/notes-ja/` is a record and keeps the old names |
 
 `scripts/ci.sh` checks that the tool's name (`lean-go-spec`) appears nowhere else; the Lean
 library's name (`LeanGoSpec`) is in every spec's imports and is not checked.
